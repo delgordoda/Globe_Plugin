@@ -141,7 +141,69 @@ function overlayControl(C, scene, changed) {
     for (const item of animated) animate(item, seconds);
   });
 
+  // One transparent imagery layer for all current spokes. The terrain mesh
+  // carries the pixels, so no independent line can intersect the hillside.
+  let connectionLayer;
+  let connectionsChanged = false;
+  function refreshConnections() {
+    if (!connectionsChanged) return;
+    connectionsChanged = false;
+    if (connectionLayer) scene.imageryLayers.remove(connectionLayer, true);
+    connectionLayer = undefined;
+    const segments = [];
+    for (const {connection: s} of items.values()) {
+      if (!s) continue;
+      for (let i = 2; i < s.pts.length; i += 2) {
+        const x = s.pts[i-2], y = s.pts[i-1];
+        const dx = C.Math.negativePiToPi(C.Math.toRadians(s.pts[i] - x));
+        segments.push({x, y, end: x + C.Math.toDegrees(dx), lat: s.pts[i+1],
+          ink: s.c, width: C.Math.clamp(Number(s.w) || 2, 2, 20)});
+      }
+    }
+    if (!segments.length) return;
+    const tilingScheme = new C.GeographicTilingScheme();
+    const size = 256;
+    connectionLayer = scene.imageryLayers.addImageryProvider({
+      tilingScheme, rectangle: tilingScheme.rectangle,
+      tileWidth: size, tileHeight: size, minimumLevel: 0, maximumLevel: 18,
+      hasAlphaChannel: true, errorEvent: new C.Event(),
+      getTileCredits: () => undefined, pickFeatures: () => undefined,
+      requestImage(x, y, level) {
+        const rect = tilingScheme.tileXYToRectangle(x, y, level);
+        const west = C.Math.toDegrees(rect.west), north = C.Math.toDegrees(rect.north);
+        const scale = size / C.Math.toDegrees(rect.width);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        ctx.lineCap = "round";
+        for (const s of segments) {
+          // Draw the nearest wrapped copy and clip at the tile edges.
+          const shift = 360 * Math.round((west + size / (2*scale) - (s.x+s.end)/2) / 360);
+          const ax = (s.x + shift - west)*scale, bx = (s.end + shift - west)*scale;
+          const ay = (north - s.y)*scale, by = (north - s.lat)*scale;
+          if (Math.max(ax,bx) < -s.width || Math.min(ax,bx) > size+s.width ||
+              Math.max(ay,by) < -s.width || Math.min(ay,by) > size+s.width) continue;
+          ctx.strokeStyle = s.ink;
+          ctx.lineWidth = s.width;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+        }
+        return Promise.resolve(canvas);
+      },
+    });
+  }
+
   const draw = {
+    aggregate(s, item) {
+      if (!color(s.c) || !Array.isArray(s.pts) || s.pts.length < 4 || s.pts.length % 2) return false;
+      for (let i = 0; i < s.pts.length; i += 2)
+        if (!ok(s.pts[i + 1], s.pts[i])) return false;
+      item.connection = s;
+      connectionsChanged = true;
+      return true;
+    },
     r(s, item) {
       const url = images.get(s.k);
       if (!url || !Array.isArray(s.bounds) || !s.bounds.every(Number.isFinite)) return false;
@@ -294,6 +356,7 @@ function overlayControl(C, scene, changed) {
 
   function remove(item) {
     animated.delete(item);
+    if (item.connection) connectionsChanged = true;
     if (item.raster) scene.imageryLayers.remove(item.raster, true);
     if (item.groundLine) fills.remove(item.groundLine);
     if (item.billboard) billboards.remove(item.billboard);
@@ -380,6 +443,7 @@ function overlayControl(C, scene, changed) {
         remove(item);
         items.delete(id);
       }
+      refreshConnections();
       if (!shapes.length) colors.clear();
       const next = items.size > 0;
       if (next !== active) { active = next; changed(active); }

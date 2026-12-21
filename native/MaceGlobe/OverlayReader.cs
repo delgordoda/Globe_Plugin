@@ -228,6 +228,11 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         return last = message;
     }
 
+    private static bool IsAggregateConnection(string? name) =>
+        name?.Contains("aggregate-connections", StringComparison.OrdinalIgnoreCase) == true ||
+        name?.Contains("AggregateConnections", StringComparison.OrdinalIgnoreCase) == true ||
+        name?.Contains("Aggregate Connections", StringComparison.OrdinalIgnoreCase) == true;
+
     private bool Write(Utf8JsonWriter w, Utf8JsonWriter images, MapShape shape, string? layerName,
         OverlayHeights heights, ref int added)
     {
@@ -341,6 +346,29 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 w.WriteEndObject();
                 return true;
             }
+            case MapPolylineShape connection when IsAggregateConnection(layerName) || IsAggregateConnection(connection.Name)
+                || (connection.StrokeStyle is { DashPattern.Length: > 1 } style &&
+                    style.Color == SKColors.BlanchedAlmond && connection.Points.Count == 2 &&
+                    !connection.Interactable):
+            {
+                // The visible aggregate overlay owns these links, independently of radio networks.
+                var points = connection.Points.ToArray();
+                if (points.Length < 2 || points.Length > MaxPoints || points.Any(p => !Valid(p)) ||
+                    connection.StrokeStyle is not { Enabled: true } stroke) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "aggregate");
+                w.WriteString("id", connection.Id);
+                w.WriteStartArray("pts");
+                foreach (var point in points)
+                {
+                    w.WriteNumberValue(point.Longitude);
+                    w.WriteNumberValue(point.Latitude);
+                }
+                w.WriteEndArray();
+                Stroke(w, stroke, solid: true);
+                w.WriteEndObject();
+                return true;
+            }
             case MapPolygonShape polygon:
             {
                 var points = polygon.Points.ToArray();
@@ -361,12 +389,19 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 w.WriteStartObject();
                 w.WriteString("t", "l");
                 w.WriteString("id", shape.Id);
-                var solid = Points(w, points, false, heights, line, ground, evaluation);
+                // MACE draws the network stroke and its halo as separate polylines.
+                static bool SamTdl(string? name) => name is "network-samtdl" or "network-samtdl-halo";
+                var groundConnection = SamTdl(layerName) || SamTdl(line.Name);
+                var dataLink = layerName is "network-link16" or "network-sadl"
+                    or "network-iadstdl" or "network-adversarytdl" or "network-individual";
+                // Null heights select Cesium's terrain-following polyline, including over ridges.
+                var drapeLink = groundConnection || (dataLink && heights.IsLandPlatform(points[0]) && heights.IsLandPlatform(points[^1]));
+                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation);
                 if (evaluation) w.WriteBoolean("evaluation", true);
                 static bool RouteName(string? name) =>
                     name?.Contains("waypoint", StringComparison.OrdinalIgnoreCase) == true ||
                     name?.Contains("route", StringComparison.OrdinalIgnoreCase) == true;
-                Stroke(w, line.StrokeStyle, evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name));
+                Stroke(w, line.StrokeStyle, groundConnection || dataLink || evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name));
                 w.WriteEndObject();
                 return true;
             }

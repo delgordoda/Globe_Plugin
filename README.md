@@ -6,10 +6,10 @@ From the repository root with .NET 10 SDK, Node 22.17 or later and npm installed
 
 ```powershell
 npm.cmd --prefix native/MaceGlobe ci --ignore-scripts
-dotnet build MaceGlobe.slnx -c Release
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Build-And-Install.ps1
 ```
 
-Override the installation directory with `-p:MaceDir="D:\MACE"` if needed. Rebuild against the target MACE installation. No MACE assemblies ship with this build.
+The script builds Release and stages the plug-in in [compiled](compiled/). If MACE is closed, it copies the staged files to `C:\Users\Public\Documents\MACE\Plugins`. If MACE is running, it leaves the installation untouched. Close MACE and rerun the script to install. Use `-MaceDir "D:\MACE"` to reference a different host installation. No MACE assemblies ship with this build.
 
 ## First activation
 
@@ -62,6 +62,10 @@ Terrain needs an elevation source in MACE, such as ARMOR terrain through the HM1
 ## MACE overlays
 
 **MACE overlays** in the ribbon dropdown, on by default, mirrors what the MACE 2D map draws. Twice a second the plug-in reads the visible layers of the main map's shared shape store and sends their icons, text, lines, polygons and circles to the globe with MACE's own images, sizes, colors, rotation and pixel offsets. Layers switched off in MACE disappear from the globe, and the MACE icon size and text size settings carry over because they are properties of the shapes themselves. Multiline labels normalize Windows line breaks before Cesium lays out the text. Single-line and multiline readouts with a background use compact padding, regular-weight Segoe UI and bright, opaque text without a thickened edge. Terrain hides symbols and labels behind hills. Ground anchors follow loaded terrain as tiles refine. The host controls hue and font size. Icons and text use the current platform altitude at a matching location. Waypoints and route vertices use MACE intended MSL altitude, which includes local terrain for AGL waypoints. The active MACE GIS provider (including ARMOR when selected) supplies missing point elevations. Route segments interpolate between known heights. Matching is by coordinates, so stacked waypoints at one location can be ambiguous. Other symbols and drawings use MACE Geographic altitude in meters MSL, converted to ellipsoid height. Ground lines, polygon fills and rings use Cesium terrain draping. Active loiter circles and sampled arcs matching the controller center and radius use aircraft MSL altitude. Closed circular paths centered on a planned waypoint can use its intended altitude. Missing vertex heights can also come from drawing altitude limits in MSL or AGL feet. Unresolved all-zero paths remain on terrain. Noncircular orbits and overlapping routes can be ambiguous. Recognized routes and orbit outlines draw solid, including circles centered on waypoints. Zero within a path containing other heights means sea level. Rings use the matched platform height or their center height. The 2D store cannot distinguish omitted Z from an explicit all-zero sea-level drawing. While MACE overlays are on the globe, the built-in MIL-STD-2525C symbols and labels are hidden so platforms are not drawn twice. Switch **MACE overlays** off to get them back.
+
+When MACE shows **Aggregate** connections, the globe draws each visible parent-to-member line in the host color, as a continuous stroke at least two texture pixels wide on a transparent terrain imagery layer. Apparent width varies with tilt and tile detail. The plug-in also recognizes noninteractive dashed two-point lines in the same pale aggregate color, so a drawing with that exact style may also follow terrain. Turning those connections off in MACE removes them from the globe on the next overlay refresh. These lines are independent of radio links.
+
+SAM TDL links and their outlines also draw solid and follow terrain. Other tactical data links draw solid and follow terrain when both endpoints match unambiguous land platforms. Otherwise they retain the usual overlay heights. These lines do not indicate radio line of sight.
 
 In Primary mode, right-click or Alt-click the globe to open the native menu with available icons and color swatches. Globe-only actions are grouped under **MACE Globe** at the bottom. Right-drag still zooms. Click a platform to select it in MACE. Shift-click toggles membership. Shift-drag replaces the selection with the displayed platform centers in the box. Click empty space or press Escape to clear. Selection uses the native MACE highlight or a subtle green halo with fallback symbols. Right-clicking a selected platform preserves the group. Use **MACE Globe ? Selected platforms** to zoom to the group or clear it. Shift+F10 also opens the menu.
 

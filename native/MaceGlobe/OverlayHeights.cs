@@ -12,6 +12,16 @@ internal sealed class OverlayHeights(IMission mission)
     private readonly Dictionary<(long, long), string> platformIds = new();
     private readonly Dictionary<(long, long), IPhysicalEntity?> ringOwners = new();
 
+    public bool IsLandPlatform(BSI.SimulationLibrary.Formulas.Geographic point)
+    {
+        try
+        {
+            return ringOwners.GetValueOrDefault(MissionReader.Key(point.Latitude, point.Longitude))?.Domain
+                == BSI.SignalGenerator.DomainFlags.Land;
+        }
+        catch { return false; }
+    }
+
     // MACE emits all range circles with the same name. Only force dots for
     // unambiguous gun ranges, including platforms carrying both guns and missiles.
     public bool IsGunRing(double lat, double lon, double radius)
