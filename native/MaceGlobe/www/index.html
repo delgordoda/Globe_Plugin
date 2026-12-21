@@ -1,0 +1,42 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <title>MACE Globe</title>
+  <link rel="stylesheet" href="cesium/Widgets/widgets.css">
+  <style>
+    html,body,#map { width:100%; height:100%; margin:0; overflow:hidden; background:#08121d }
+    button { color:white; background:#23384b; border:1px solid #47617a; border-radius:5px; padding:8px 14px; cursor:pointer }
+    button:hover,button[aria-pressed=true] { background:#146575 }
+    button:focus-visible,#map:focus-visible { outline:3px solid #ffda80; outline-offset:-3px }
+    button:disabled { opacity:.4; cursor:default; background:#23384b }
+    #pad { position:absolute; left:12px; top:12px; display:flex; flex-direction:column; gap:1px; border-radius:3px; overflow:hidden; box-shadow:0 1px 3px #0009; touch-action:none; user-select:none }
+    #pad[hidden] { display:none }
+    #pad button { width:32px; height:32px; padding:0; border:0; border-radius:0; display:grid; place-items:center; background:#1b2733f2 }
+    #pad button:hover { background:#2b3b4b }
+    #pad button[aria-pressed=true] { background:#146575 }
+    #pad svg { width:16px; height:16px; fill:none; stroke:#e8eef4; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
+    #needle .north { fill:#e5484d; stroke:none }
+    #needle .south { fill:#e8eef4; stroke:none }
+  </style>
+  <script defer src="cesium/Cesium.js"></script>
+  <script defer src="milsymbol.js"></script>
+  <script defer src="terrain.js"></script>
+  <script defer src="imagery.js"></script>
+  <script defer src="overlays.js"></script>
+  <script defer src="controls.js"></script>
+  <script defer src="selection.js"></script>
+  <script defer src="globe.js"></script>
+</head>
+<body>
+  <main id="map" tabindex="0" aria-label="Current mission globe. Arrow keys pan, plus and minus zoom, Shift with arrows tilts and turns, N faces north."></main>
+  <div id="pad" role="group" aria-label="Camera controls">
+    <button data-move="zoomIn" data-hold aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button data-move="zoomOut" data-hold aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+    <button id="dragMode" data-move="drag" data-orbit aria-pressed="false" aria-label="Drag turns and tilts the view" title="Drag turns and tilts the view. Off: drag moves the map."><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.3h-2.3"/></svg></button>
+    <button data-move="north" data-orbit aria-label="Compass. Face north" title="Face north"><svg id="needle" viewBox="0 0 16 16"><path class="north" d="M8 1.5 10.6 8H5.4z"/><path class="south" d="M8 14.5 10.6 8H5.4z"/></svg></button>
+    <button data-move="fit" aria-label="Fit mission" title="Fit mission"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+  </div>
+</body>
+</html>

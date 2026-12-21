@@ -1,0 +1,380 @@
+using BSI.MapEngine.Controls.TiledMapControl;
+using BSI.MapEngine.Controls.TiledMapControl.Shapes;
+using BSI.SimulationLibrary.Formulas;
+using SkiaSharp;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+
+namespace MaceGlobe;
+
+// Reads what the MACE 2D map currently draws: every visible overlay layer in the
+// main map's shared shape store, with its icons, text and line styling. Layer
+// visibility, icon size and text size therefore follow the MACE layer manager.
+// Read-only. The snapshot lives only until it is handed to the page.
+internal sealed class OverlayReader(Func<TiledMapControl?> find)
+{
+    private const int MaxShapes = 4000, MaxPoints = 1500, MaxImages = 400, MaxImageSide = 256;
+    private readonly ConditionalWeakTable<SKImage, string> keys = new();
+    private readonly HashSet<string> sent = [];
+    private TiledMapControl? map;
+    private long looked = -5000;
+    private int nextKey;
+    private readonly HashSet<string> rasterKeys = [];
+    private readonly HashSet<string> visibleRasters = [];
+    private string? last;
+
+    public void Clear()
+    {
+        map = null;
+        looked = -5000;
+        last = null;
+        sent.Clear(); rasterKeys.Clear();
+    }
+
+    // The page was reloaded and holds no images or shapes.
+    public void Restart() { last = null; sent.Clear(); rasterKeys.Clear(); }
+
+    private MapShapeStore? Store()
+    {
+        var now = Environment.TickCount64;
+        if (now - looked >= (map == null ? 2000 : 30000))
+        {
+            looked = now;
+            try { map = find(); } catch { map = null; }
+        }
+        try { return map?.SharedShapeStore is { IsDisposed: false } store ? store : null; }
+        catch { return null; }
+    }
+
+    private static string Css(SKColor c) => $"#{c.Red:x2}{c.Green:x2}{c.Blue:x2}{c.Alpha:x2}";
+
+    private static bool Valid(Geographic p) => p.Latitude is >= -90 and <= 90 && p.Longitude is >= -180 and <= 180;
+
+    private static double? ExplicitHeight(Geographic p) => p.Altitude == 0 ? null
+        : OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, p.Altitude);
+
+    private static void Position(Utf8JsonWriter w, Geographic at, OverlayHeights heights, bool ground)
+    {
+        w.WriteStartArray("p");
+        w.WriteNumberValue(at.Latitude);
+        w.WriteNumberValue(at.Longitude);
+        var height = ground ? null : heights.Match(at.Latitude, at.Longitude) ?? ExplicitHeight(at)
+            ?? heights.Ground(at.Latitude, at.Longitude);
+        if (height.HasValue) w.WriteNumberValue(height.Value);
+        w.WriteEndArray();
+    }
+
+    private static double? DrawingHeight(MapShape shape, Geographic p, OverlayHeights heights)
+    {
+        var feet = shape.LowerAltitudeFeet;
+        var datum = shape.LowerAltitudeDatum;
+        if (feet == 0 || datum == MapAltitudeDatum.GroundLevel)
+        {
+            feet = shape.UpperAltitudeFeet;
+            datum = shape.UpperAltitudeDatum;
+        }
+        if (!double.IsFinite(feet) || feet == 0 || Math.Abs(feet) > 500000) return null;
+        return datum switch
+        {
+            MapAltitudeDatum.Msl => OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, feet * .3048),
+            MapAltitudeDatum.Agl => heights.Ground(p.Latitude, p.Longitude) + feet * .3048,
+            _ => null
+        };
+    }
+
+    private static bool Points(Utf8JsonWriter w, Geographic[] points, bool close, OverlayHeights heights, MapShape shape, bool ground, bool evaluation = false)
+    {
+        // Match route vertices before deciding whether an all-zero drawing is ground-only.
+        var matched = !close && points.Any(p => heights.Match(p.Latitude, p.Longitude, true).HasValue);
+        var elevated = points.Any(p => double.IsFinite(p.Altitude) && p.Altitude != 0);
+        var orbit = heights.OrbitPath(points);
+        var step = Math.Max(1, (points.Length + MaxPoints - 1) / MaxPoints);
+        w.WriteStartArray("pts");
+        void Vertex(Geographic p)
+        {
+            w.WriteNumberValue(p.Latitude);
+            w.WriteNumberValue(p.Longitude);
+            var height = matched ? heights.Match(p.Latitude, p.Longitude, true) ?? ExplicitHeight(p)
+                : elevated ? OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, p.Altitude) : null;
+            if (orbit.HasValue) height = OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, orbit.Value);
+            height ??= DrawingHeight(shape, p, heights);
+            if (evaluation) height = heights.LegHeight(p.Latitude, p.Longitude) ?? height;
+            if (ground) height = null;
+            if (height.HasValue) w.WriteNumberValue(height.Value);
+            else w.WriteNullValue();
+        }
+        for (var i = 0; i < points.Length; i += step) Vertex(points[i]);
+        if ((points.Length - 1) % step != 0) Vertex(points[^1]);
+        if (close && (points[0].Latitude != points[^1].Latitude || points[0].Longitude != points[^1].Longitude))
+            Vertex(points[0]);
+        w.WriteEndArray();
+        return orbit.HasValue || (matched && points.Any(p => heights.IsWaypoint(p.Latitude, p.Longitude)));
+    }
+
+    private static void Stroke(Utf8JsonWriter w, StrokeStyle? stroke, bool solid = false)
+    {
+        if (stroke is not { Enabled: true }) return;
+        w.WriteString("c", Css(stroke.Color));
+        w.WriteNumber("w", Math.Clamp(stroke.Width, 0.5f, 20f));
+        if (!solid && stroke.DashPattern is { Length: > 1 }) w.WriteBoolean("d", true);
+    }
+
+    private static void Fill(Utf8JsonWriter w, FillStyle? fill)
+    {
+        if (fill is { Enabled: true } && fill.Color.Alpha > 0) w.WriteString("f", Css(fill.Color));
+    }
+
+    private string? ImageKey(SKImage image, Utf8JsonWriter images, ref int added)
+    {
+        if (keys.TryGetValue(image, out var key) && sent.Contains(key)) return key;
+        if (added >= 24 || sent.Count >= MaxImages || image.Width is < 1 or > 1024 || image.Height is < 1 or > 1024) return null;
+        key ??= "i" + (++nextKey);
+        keys.AddOrUpdate(image, key);
+        SKData? data;
+        if (image.Width > MaxImageSide || image.Height > MaxImageSide)
+        {
+            var scale = (float)MaxImageSide / Math.Max(image.Width, image.Height);
+            using var small = SKImage.Create(new SKImageInfo((int)(image.Width * scale), (int)(image.Height * scale)));
+            if (small == null || !image.ScalePixels(small.PeekPixels(), new SKSamplingOptions(SKFilterMode.Linear))) return null;
+            data = small.Encode(SKEncodedImageFormat.Png, 100);
+        }
+        else data = image.Encode(SKEncodedImageFormat.Png, 100);
+        if (data == null) return null;
+        using (data) images.WriteString(key, Convert.ToBase64String(data.AsSpan()));
+        sent.Add(key);
+        added++;
+        return key;
+    }
+
+    // Returns the message for the page, or null when nothing changed or the map is unavailable.
+    public string? Read(OverlayHeights heights)
+    {
+        visibleRasters.Clear();
+        if (Store() is not { } store) { rasterKeys.Clear(); return Unchanged("{\"overlay\":{\"s\":[]}}"); }
+        using var shapesBuffer = new MemoryStream();
+        using var imagesBuffer = new MemoryStream();
+        var added = 0;
+        using (var w = new Utf8JsonWriter(shapesBuffer))
+        using (var images = new Utf8JsonWriter(imagesBuffer))
+        {
+            images.WriteStartObject();
+            w.WriteStartArray();
+            var count = 0;
+            foreach (var layer in store.Layers.OrderBy(l => l.ZOrder))
+            {
+                if (!layer.IsVisible) continue;
+                foreach (var shape in layer.Shapes)
+                {
+                    if (count >= MaxShapes) break;
+                    try
+                    {
+                        if (!shape.IsVisible || shape.IsViewportAnchored || !shape.HasSaneGeometry) continue;
+                        if (Write(w, images, shape, layer.Name, heights, ref added)) count++;
+                    }
+                    catch { /* Skip a shape that changes or is disposed mid-read. */ }
+                }
+            }
+            w.WriteEndArray();
+            images.WriteEndObject();
+        }
+        rasterKeys.IntersectWith(visibleRasters);
+        var shapes = Encoding.UTF8.GetString(shapesBuffer.GetBuffer(), 0, (int)shapesBuffer.Length);
+        var message = added == 0
+            ? $"{{\"overlay\":{{\"s\":{shapes}}}}}"
+            : $"{{\"overlay\":{{\"images\":{Encoding.UTF8.GetString(imagesBuffer.GetBuffer(), 0, (int)imagesBuffer.Length)},\"s\":{shapes}}}}}";
+        return added > 0 ? (last = message) : Unchanged(message);
+    }
+
+    private static readonly System.Reflection.FieldInfo? Frames = typeof(AnimatedSpriteMapShape)
+        .GetField("_images", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    private static SKImage? FirstFrame(AnimatedSpriteMapShape sprite)
+    {
+        try { return (Frames?.GetValue(sprite) as IEnumerable<SKImage>)?.FirstOrDefault(); }
+        catch { return null; }
+    }
+
+    private string? Unchanged(string message)
+    {
+        if (message == last) return null;
+        return last = message;
+    }
+
+    private bool Write(Utf8JsonWriter w, Utf8JsonWriter images, MapShape shape, string? layerName,
+        OverlayHeights heights, ref int added)
+    {
+        static bool OrbitName(string? name) =>
+            name?.Contains("orbit", StringComparison.OrdinalIgnoreCase) == true ||
+            name?.Contains("loiter", StringComparison.OrdinalIgnoreCase) == true;
+        var evaluation = layerName == "waypoints-legs" ||
+            (layerName + " " + shape.Name).Contains("route eval", StringComparison.OrdinalIgnoreCase);
+        var ground = !evaluation && CoverageRaster.IsGround(layerName, shape.Name);
+        var namedOrbit = OrbitName(layerName) || OrbitName(shape.Name);
+
+        // A shape that fails part-way must not leave a half-written object behind.
+        if (CoverageRaster.Read(shape, layerName) is { } raster)
+        {
+            var image = raster.Image;
+            if (!(raster.North > raster.South && raster.North <= 90 && raster.South >= -90 &&
+                double.IsFinite(raster.West) && double.IsFinite(raster.East) && float.IsFinite(raster.Opacity))) return false;
+            var key = keys.GetValue(image, _ => "i" + (++nextKey));
+            var rasterKey = "r" + key[1..];
+            if (!rasterKeys.Contains(rasterKey))
+            {
+                if (added >= 24 || image.Width > 8192 || image.Height > 8192) return false;
+                using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+                if (png == null) return false;
+                images.WriteBase64String(rasterKey, png.AsSpan());
+                rasterKeys.Add(rasterKey);
+                added++;
+            }
+            visibleRasters.Add(rasterKey);
+            JsonSerializer.Serialize(w, new { t = "r", id = shape.Id, k = rasterKey, w = image.Width, h = image.Height,
+                bounds = new[] { raster.West, raster.South, raster.East, raster.North },
+                o = Math.Clamp(raster.Opacity, 0, 1) });
+            return true;
+        }
+        switch (shape)
+        {
+            case MapImageShape image:
+            {
+                if (image.SharedImage is not { } picture || image.Width <= 0 || image.Height <= 0 ||
+                    ImageKey(picture, images, ref added) is not { } key) return false;
+                var at = image.Location;
+                var offset = image.PixelOffset;
+                w.WriteStartObject();
+                w.WriteString("t", "i");
+                w.WriteString("id", shape.Id);
+                Position(w, at, heights, ground);
+                if (heights.PlatformId(at.Latitude, at.Longitude) is { } id) w.WriteString("platform", id);
+                w.WriteString("k", key);
+                w.WriteNumber("w", Math.Min(image.Width, 512));
+                w.WriteNumber("h", Math.Min(image.Height, 512));
+                if (image.Rotation != 0) w.WriteNumber("r", image.Rotation);
+                if (image.Opacity < 1) w.WriteNumber("o", Math.Clamp(image.Opacity, 0, 1));
+                if (offset.X != 0) w.WriteNumber("x", offset.X);
+                if (offset.Y != 0) w.WriteNumber("y", offset.Y);
+                w.WriteEndObject();
+                return true;
+            }
+            case AnimatedSpriteMapShape sprite:
+            {
+                // Animated symbols keep their frames private. Show the first frame as a still icon.
+                if (FirstFrame(sprite) is not { } picture || sprite.Width <= 0 || sprite.Height <= 0 ||
+                    ImageKey(picture, images, ref added) is not { } key) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "i");
+                w.WriteString("id", shape.Id);
+                Position(w, sprite.Location, heights, ground);
+                if (heights.PlatformId(sprite.Location.Latitude, sprite.Location.Longitude) is { } id) w.WriteString("platform", id);
+                w.WriteString("k", key);
+                w.WriteNumber("w", Math.Min(sprite.Width, 512));
+                w.WriteNumber("h", Math.Min(sprite.Height, 512));
+                if (sprite.Rotation != 0) w.WriteNumber("r", sprite.Rotation);
+                w.WriteEndObject();
+                return true;
+            }
+            case MapTextShape text:
+            {
+                if (text.Text is not { Length: > 0 } value || text.TextStyle is not { } style) return false;
+                var at = text.Location;
+                var offset = text.PixelOffset;
+                w.WriteStartObject();
+                w.WriteString("t", "t");
+                w.WriteString("id", shape.Id);
+                Position(w, at, heights, ground);
+                w.WriteString("s", value.Length > 400 ? value[..400] : value);
+                w.WriteNumber("z", Math.Clamp(style.FontSize, 6f, 72f));
+                w.WriteString("c", Css(style.Color));
+                if ((int)style.FontWeight >= 600) w.WriteBoolean("bold", true);
+                if (style.OutlineColor is { Alpha: > 0 } outline)
+                {
+                    w.WriteString("oc", Css(outline));
+                    w.WriteNumber("ow", Math.Clamp(style.OutlineWidth, 1f, 8f));
+                }
+                if (style.BackgroundColor is { Alpha: > 0 } background) w.WriteString("b", Css(background));
+                w.WriteNumber("a", (int)text.AnchorMode);
+                w.WriteNumber("al", (int)style.TextAlign);
+                if (offset.X != 0) w.WriteNumber("x", offset.X);
+                if (offset.Y != 0) w.WriteNumber("y", offset.Y);
+                w.WriteEndObject();
+                return true;
+            }
+            case MapPolygonShape polygon:
+            {
+                var points = polygon.Points.ToArray();
+                if (points.Length < 3 || points.Any(p => !Valid(p))) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "p");
+                w.WriteString("id", shape.Id);
+                var orbitPath = Points(w, points, true, heights, polygon, ground);
+                Stroke(w, polygon.StrokeStyle, orbitPath || namedOrbit);
+                Fill(w, polygon.FillStyle);
+                w.WriteEndObject();
+                return true;
+            }
+            case MapPolylineShape line:
+            {
+                var points = line.Points.ToArray();
+                if (points.Length < 2 || points.Any(p => !Valid(p)) || line.StrokeStyle is not { Enabled: true }) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "l");
+                w.WriteString("id", shape.Id);
+                var solid = Points(w, points, false, heights, line, ground, evaluation);
+                if (evaluation) w.WriteBoolean("evaluation", true);
+                static bool RouteName(string? name) =>
+                    name?.Contains("waypoint", StringComparison.OrdinalIgnoreCase) == true ||
+                    name?.Contains("route", StringComparison.OrdinalIgnoreCase) == true;
+                Stroke(w, line.StrokeStyle, evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name));
+                w.WriteEndObject();
+                return true;
+            }
+            case MapSectorShape sector when ground:
+            {
+                if (!Valid(sector.Center) || sector.Radius is not (> 0 and < 2e7) ||
+                    !float.IsFinite(sector.StartAngle) || !float.IsFinite(sector.SweepAngle) ||
+                    !double.IsFinite(sector.InnerRadius)) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "c");
+                w.WriteString("id", shape.Id);
+                w.WriteStartArray("p");
+                w.WriteNumberValue(sector.Center.Latitude);
+                w.WriteNumberValue(sector.Center.Longitude);
+                w.WriteEndArray();
+                w.WriteNumber("m", sector.Radius);
+                w.WriteNumber("inner", sector.InnerRadius);
+                w.WriteNumber("start", sector.StartAngle);
+                w.WriteNumber("sweep", sector.SweepAngle);
+                Stroke(w, sector.StrokeStyle);
+                Fill(w, sector.FillStyle);
+                w.WriteEndObject();
+                return true;
+            }
+            case MapCircleShape circle:
+            {
+                var center = circle.Center;
+                if (!Valid(center) || circle.Radius is not (> 0 and < 2e7)) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "c");
+                w.WriteString("id", shape.Id);
+                w.WriteStartArray("p");
+                w.WriteNumberValue(center.Latitude);
+                w.WriteNumberValue(center.Longitude);
+                var orbit = heights.Orbit(center.Latitude, center.Longitude, circle.Radius);
+                var z = orbit.HasValue ? OverlayHeights.ToEllipsoid(center.Latitude, center.Longitude, orbit.Value)
+                    : heights.Match(center.Latitude, center.Longitude) ?? ExplicitHeight(center)
+                        ?? DrawingHeight(circle, center, heights);
+                if (!ground && z.HasValue) w.WriteNumberValue(z.Value);
+                w.WriteEndArray();
+                w.WriteNumber("m", circle.Radius);
+                Stroke(w, circle.StrokeStyle, orbit.HasValue || namedOrbit || heights.IsWaypoint(center.Latitude, center.Longitude));
+                Fill(w, circle.FillStyle);
+                w.WriteEndObject();
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+}

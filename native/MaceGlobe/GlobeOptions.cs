@@ -1,0 +1,28 @@
+namespace MaceGlobe;
+
+// View settings chosen from the MACE ribbon menu. They outlive the globe view,
+// so switching between the primary map and the floating window keeps them.
+internal sealed class GlobeOptions
+{
+    public bool Three { get; private set; } = true;
+    public bool Map { get; private set; } = true;
+    public bool Terrain { get; private set; } = true;
+    public bool Pad { get; private set; } = true;
+    public bool Overlays { get; private set; } = true;
+    public event Action? Changed;
+
+    public void SetThree(bool on) { if (Three != on) { Three = on; Changed?.Invoke(); } }
+    public void ToggleMap() { Map = !Map; Changed?.Invoke(); }
+    public void ToggleTerrain() { Terrain = !Terrain; Changed?.Invoke(); }
+    public void ToggleOverlays() { Overlays = !Overlays; Changed?.Invoke(); }
+    public void TogglePad() { Pad = !Pad; Changed?.Invoke(); }
+
+    public string Json
+    {
+        get
+        {
+            static string B(bool value) => value ? "true" : "false";
+            return $"{{\"options\":{{\"three\":{B(Three)},\"map\":{B(Map)},\"terrain\":{B(Terrain)},\"pad\":{B(Pad)},\"overlays\":{B(Overlays)}}}}}";
+        }
+    }
+}

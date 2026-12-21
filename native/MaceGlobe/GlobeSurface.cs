@@ -1,0 +1,251 @@
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using BSI.MACE.PlugInNS;
+using BSI.MapEngine.Controls.TiledMapControl;
+using Microsoft.Web.WebView2.Core;
+
+
+namespace MaceGlobe;
+
+internal sealed class GlobeSurface : UserControl, IDisposable
+{
+    private const string Domain = "mace-globe.invalid";
+    private const string Page = "https://" + Domain + "/index.html";
+    private readonly NativeWebView view = new();
+    internal NativeWebView Browser => view;
+    // Hidden while the globe is healthy, so the pane shows only the map.
+    private readonly TextBlock status = new() { IsVisible = false };
+
+    private void Problem(string? text)
+    {
+        status.Text = text ?? "";
+        status.IsVisible = text != null;
+    }
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly IMACEPlugInHost host;
+    private CoreWebView2? core;
+    private bool closed;
+    private int sequence;
+    private bool waiting;
+    private long sentAt;
+    private readonly TerrainReader terrain;
+    private readonly CursorReadout cursor = new();
+    private readonly MapImagery imagery;
+    private readonly OverlayReader overlays;
+    private bool overlaysShown;
+    private readonly GlobeOptions options;
+    private string? scheme;
+    private int revision;
+    private long revisionAt;
+    private bool schemeSent;
+    private GlobeMenu? menu;
+    private BuilderPlacement? placement;
+
+    private CoreWebView2? PlacementPage()
+    {
+        if (closed || !timer.IsEnabled || core?.Source != Page ||
+            host.Mission.State is BSI.MACE.IMission.StateEnum.Loading or BSI.MACE.IMission.StateEnum.Reset) return null;
+        return core;
+    }
+
+    private readonly Func<TiledMapControl?> viewer;
+    internal void BindCursor(TopLevel root, Action originalMap)
+    {
+        cursor.Bind(root);
+        placement = new(root, view, PlacementPage, () => host.Mission, text => host.DisplayNotification("MACE Globe", text));
+        menu = new GlobeMenu(host, options, Act, originalMap, ArmCatalog, viewer);
+    }
+
+    public GlobeSurface(IMACEPlugInHost host, GlobeOptions options, Func<TiledMapControl?> mapControl)
+    {
+        viewer = mapControl;
+        imagery = new(() => mapControl()?.Engine);
+        overlays = new(mapControl);
+        this.options = options;
+        options.Changed += SendOptions;
+        Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#142434"));
+        Foreground = Avalonia.Media.Brushes.White;
+        this.host = host;
+        terrain = new(() => host.Mission, json => core?.PostWebMessageAsJson(json));
+        DockPanel.SetDock(status, Dock.Bottom);
+        Content = new DockPanel { Children = { status, view } };
+        view.EnvironmentRequested += (_, e) =>
+        {
+            if (e is WindowsWebView2EnvironmentRequestedEventArgs settings)
+            {
+                settings.UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MaceGlobe", "WebView2");
+                settings.IsInPrivateModeEnabled = true;
+            }
+        };
+        view.AdapterCreated += OnCreated;
+        timer.Tick += Publish;
+    }
+
+    public void Dispose()
+    {
+        closed = true;
+        placement?.Dispose();
+        placement = null;
+        menu?.Dispose();
+        menu = null;
+        options.Changed -= SendOptions;
+        timer.Stop(); terrain.Clear(); imagery.Clear(); overlays.Clear();
+        view.AdapterCreated -= OnCreated;
+        if (core != null) core.WebMessageReceived -= Receive;
+        core = null;
+        Content = null;
+    }
+
+    private void OnCreated(object? sender, WebViewAdapterEventArgs args)
+    {
+        if (closed) return;
+        try
+        {
+            var folder = Path.Combine(Path.GetDirectoryName(typeof(GlobeSurface).Assembly.Location)!, "www");
+            var installed = Path.Combine(Path.GetDirectoryName(folder)!, "MaceGlobe", "www");
+            if (Directory.Exists(installed)) folder = installed;
+            if (!File.Exists(Path.Combine(folder, "index.html")) ||
+                args.TryGetPlatformHandle() is not IWindowsWebView2PlatformHandle handle)
+                throw new InvalidOperationException();
+            core = CoreWebView2.CreateFromComICoreWebView2(handle.CoreWebView2);
+            if (placement != null) BuilderPlacement.UseHostDrops(handle.CoreWebView2Controller);
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.SetVirtualHostNameToFolderMapping(Domain, folder, CoreWebView2HostResourceAccessKind.Deny);
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.NavigationStarting += (_, e) =>
+            {
+                e.Cancel = e.Uri != Page;
+                timer.Stop(); terrain.Clear();
+            };
+            core.WebMessageReceived += Receive;
+            core.Navigate(Page);
+        }
+        catch { Problem("Cannot initialize WebView2. Check runtime and packaged globe files."); }
+    }
+
+    private void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (closed || e.Source != Page || core?.Source != Page) return;
+        var message = e.WebMessageAsJson;
+        if (message.Length < 160 && message.StartsWith("{\"placement\":", StringComparison.Ordinal))
+        {
+            placement?.Click(message);
+            return;
+        }
+        if (message.StartsWith("{\"selection\":", StringComparison.Ordinal))
+        {
+            if (timer.IsEnabled && menu != null) MapSelection.Receive(host, message);
+            return;
+        }
+        if (message.Length < 256 && message.StartsWith("{\"contextMenu\":", StringComparison.Ordinal))
+        {
+            if (timer.IsEnabled) menu?.Open(message);
+            return;
+        }
+        if (message == "\"contextMenu\"")
+        {
+            if (timer.IsEnabled) menu?.Open();
+            return;
+        }
+        if (message.StartsWith("{"))
+        {
+            if (!timer.IsEnabled) return;
+            if (message.StartsWith("{\"map\"")) ServeTile(message);
+            else cursor.Receive(message);
+            return;
+        }
+        if (message.StartsWith("[")) { if (timer.IsEnabled) terrain.Request(message); return; }
+        if (message == "\"clearTerrain\"") { terrain.Clear(); return; }
+        if (message == "\"error\"")
+        {
+            timer.Stop(); terrain.Clear();
+            Problem("Globe unavailable. Check WebGL and local assets.");
+            return;
+        }
+        if (message == "\"ready\"") { schemeSent = false; overlays.Restart(); timer.Start(); SendOptions(); }
+        else if (message != sequence.ToString()) return;
+        waiting = false;
+    }
+
+    // Answer a tile request from the packaged page with the MACE map. Nothing is cached.
+    private async void ServeTile(string message)
+    {
+        try
+        {
+            var reply = await imagery.Render(message);
+            if (reply != null && !closed && core?.Source == Page) core.PostWebMessageAsJson(reply);
+        }
+        catch { /* The view closed while the tile was rendering. */ }
+    }
+
+    private void SendOptions()
+    {
+        if (!closed && timer.IsEnabled && core?.Source == Page) core.PostWebMessageAsJson(options.Json);
+    }
+
+    // One-shot camera commands from the ribbon menu: "fit" or "home".
+    internal void ArmCatalog() => placement?.ArmCatalog();
+
+    internal void Act(string action)
+    {
+        if (!closed && timer.IsEnabled && core?.Source == Page && action is "fit" or "home" or "focusSelection")
+            core.PostWebMessageAsJson($"{{\"action\":\"{action}\"}}");
+    }
+
+    private void Publish(object? sender, EventArgs args)
+    {
+        if (closed || core?.Source != Page) return;
+        try
+        {
+            if (host.Mission.State is BSI.MACE.IMission.StateEnum.Reset or BSI.MACE.IMission.StateEnum.Loading)
+                menu?.Dispose();
+        }
+        catch { menu?.Dispose(); }
+        placement?.Refresh();
+        if (waiting)
+        {
+            if (Environment.TickCount64 - sentAt > 3000)
+                Problem("Globe unresponsive. Reopen the window if this persists.");
+            return;
+        }
+        try
+        {
+            var available = imagery.Scheme;
+            var version = imagery.Revision;
+            // Layer edits arrive in bursts. Refresh the drape at most every two seconds.
+            if (version != revision && Environment.TickCount64 - revisionAt < 2000) version = revision;
+            if (!schemeSent || available != scheme || version != revision)
+            {
+                revisionAt = Environment.TickCount64;
+                scheme = available;
+                revision = version;
+                schemeSent = true;
+                core.PostWebMessageAsJson(available == null
+                    ? "{\"imagery\":null}" : $"{{\"imagery\":\"{available}\",\"revision\":{version}}}");
+            }
+            var frame = MissionReader.Read(host.Mission, ++sequence, options.Overlays && sequence % 2 == 0, menu != null);
+            core.PostWebMessageAsJson(frame.Json);
+            sentAt = Environment.TickCount64;
+            waiting = true;
+            // Mirror the MACE map overlays every other tick, and clear them once when switched off.
+            var showOverlays = options.Overlays && host.Mission.State is not
+                (BSI.MACE.IMission.StateEnum.Reset or BSI.MACE.IMission.StateEnum.Loading);
+            if (showOverlays && sequence % 2 == 0)
+            {
+                overlaysShown = true;
+                if (overlays.Read(frame.Heights) is { } overlay) core.PostWebMessageAsJson(overlay);
+            }
+            else if (!showOverlays && overlaysShown)
+            {
+                overlaysShown = false;
+                overlays.Restart();
+                core.PostWebMessageAsJson("{\"overlay\":{\"s\":[]}}");
+            }
+            Problem(imagery.Problem);
+        }
+        catch { menu?.Dispose(); Problem("Mission unavailable. Retrying..."); }
+    }
+}

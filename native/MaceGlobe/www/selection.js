@@ -1,0 +1,180 @@
+"use strict";
+
+function platformSelection(C, scene, current, bridge, overlays) {
+  const canvas = scene.canvas;
+  const rings = scene.primitives.add(new C.PointPrimitiveCollection());
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;pointer-events:none;z-index:1000;border:1px solid #67deff;background:#37cfff26";
+  box.hidden = true;
+  document.body.append(box);
+  let selected = new Set(), primary = false, drag;
+
+  function sync(ids, enabled) {
+    primary = enabled;
+    selected = new Set(ids.filter(id => current.has(id)));
+    rings.removeAll();
+    for (const id of selected) {
+      rings.add({id, position: current.get(id).dot.position, pixelSize: 38,
+        color: C.Color.TRANSPARENT, outlineColor: C.Color.CYAN, outlineWidth: 2});
+    }
+  }
+
+  function select(ids) {
+    sync(ids, primary);
+    bridge.postMessage({selection: ids});
+  }
+
+  function project(item, horizon) {
+    const pos = item.dot.position;
+    if (horizon && !horizon.isPointVisible(pos)) return;
+    const p = C.SceneTransforms.worldToWindowCoordinates(scene, pos);
+    if (p && p.x >= 0 && p.x <= canvas.clientWidth && p.y >= 0 && p.y <= canvas.clientHeight) return p;
+  }
+
+  function hits(a, b, area) {
+    if (!area) {
+      const id = scene.pick(b)?.id;
+      if (current.has(id)) return [id];
+    }
+    // MACE overlay icons can be drawn independently of the platform billboards.
+    const horizon = scene.mode === C.SceneMode.SCENE3D
+      ? new C.EllipsoidalOccluder(scene.globe.ellipsoid, scene.camera.positionWC) : null;
+    const result = [];
+    const icons = overlays.active ? overlays.platformIcons() : null;
+    let distance = 18;
+    for (const [id, item] of current) {
+      const icon = icons?.get(id);
+      if (icons && !icon) continue;
+      const p = project(item, horizon);
+      if (!p) continue;
+      if (icon) C.Cartesian2.add(p, icon.pixelOffset, p);
+      if (area) {
+        if (p.x >= Math.min(a.x,b.x) && p.x <= Math.max(a.x,b.x) &&
+            p.y >= Math.min(a.y,b.y) && p.y <= Math.max(a.y,b.y)) result.push(id);
+      } else {
+        const d = C.Cartesian2.distance(p, b);
+        if (d < distance) { distance = d; result[0] = id; }
+      }
+    }
+    return result;
+  }
+
+  let placing = false, toolRevision = 0;
+  function setPlacement(active, revision = 0) {
+    toolRevision = revision;
+    placing = active;
+    canvas.style.cursor = active ? "crosshair" : "";
+  }
+
+  function ground(point) {
+    const ray = scene.camera.getPickRay(point);
+    const hit = ray && scene.globe.pick(ray, scene);
+    if (!hit) return null;
+    const geo = C.Cartographic.fromCartesian(hit);
+    return [C.Math.toDegrees(geo.latitude), C.Math.toDegrees(geo.longitude)];
+  }
+
+  // Only the native catalog drop handler requests this projection. No payload enters the page.
+  window.builderDrop = (u, v) => {
+    if (!primary || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return null;
+    const x = u * innerWidth, y = v * innerHeight;
+    if (document.elementFromPoint(x, y) !== canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    return ground(new C.Cartesian2(x - rect.left, y - rect.top));
+  };
+
+  function local(e) {
+    const r = canvas.getBoundingClientRect();
+    return new C.Cartesian2(e.clientX - r.left, e.clientY - r.top);
+  }
+
+  function cancel() {
+    const old = drag;
+    drag = undefined;
+    box.hidden = true;
+    if (old?.area) {
+      scene.screenSpaceCameraController.enableInputs = old.inputs;
+      if (canvas.hasPointerCapture(old.id)) canvas.releasePointerCapture(old.id);
+    }
+  }
+
+  canvas.addEventListener("contextmenu", e => e.preventDefault());
+  canvas.addEventListener("pointerdown", e => {
+    if (!primary || !e.isPrimary || (e.button !== 0 && e.button !== 2)) return;
+    cancel();
+    const menu = e.button === 2 || e.altKey;
+    drag = {placing, toolRevision, id:e.pointerId, start:local(e), button:e.button, menu, area:!menu && e.shiftKey,
+      inputs:scene.screenSpaceCameraController.enableInputs};
+    if (drag.area) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      canvas.setPointerCapture(e.pointerId);
+      scene.screenSpaceCameraController.enableInputs = false;
+    }
+  }, true);
+  canvas.addEventListener("pointermove", e => {
+    if (drag?.id !== e.pointerId) return;
+    const a = drag.start, b = local(e);
+    if (C.Cartesian2.distance(a,b) >= 5) drag.moved = true;
+    if (!drag.area || !drag.moved) return;
+    const r = canvas.getBoundingClientRect();
+    Object.assign(box.style, {
+      left: r.left + Math.min(a.x,b.x) + "px", top: r.top + Math.min(a.y,b.y) + "px",
+      width: Math.abs(a.x-b.x) + "px", height: Math.abs(a.y-b.y) + "px"
+    });
+    box.hidden = false;
+  }, true);
+  canvas.addEventListener("pointerup", e => {
+    if (drag?.id !== e.pointerId) return;
+    const gesture = drag;
+    cancel();
+    if (gesture.button !== e.button) return;
+    const end = local(e);
+    const moved = gesture.moved || C.Cartesian2.distance(gesture.start,end) >= 5;
+    if (moved && !gesture.area) return;
+    if (!gesture.menu && !gesture.area && (gesture.placing || placing)) {
+      if (!moved && gesture.placing && placing && gesture.toolRevision === toolRevision && e.isTrusted) {
+        const placement = ground(end);
+        if (placement) bridge.postMessage({placement, toolRevision});
+      }
+      return;
+    }
+    const ids = hits(gesture.start, end, moved);
+    if (gesture.menu) {
+      if (ids.length && !selected.has(ids[0])) select(ids);
+      const ray = scene.camera.getPickRay(end);
+      const hit = (ray && scene.globe.pick(ray, scene)) || scene.camera.pickEllipsoid(end);
+      const location = ids.length ? current.get(ids[0]).dot.position : hit;
+      if (location) {
+        const geo = C.Cartographic.fromCartesian(location);
+        bridge.postMessage({contextMenu: [!!ids.length, C.Math.toDegrees(geo.latitude),
+          C.Math.toDegrees(geo.longitude), end.x, end.y]});
+      } else bridge.postMessage("contextMenu");
+    } else if (gesture.area && !moved && ids.length) {
+      if (!selected.delete(ids[0])) selected.add(ids[0]);
+      select([...selected]);
+    } else select(ids);
+  }, true);
+  for (const type of ["pointercancel", "lostpointercapture"])
+    canvas.addEventListener(type, e => { if (drag?.id === e.pointerId) cancel(); });
+  window.addEventListener("blur", cancel);
+  window.addEventListener("keydown", e => {
+    if (!primary) return;
+    if (e.key === "Escape") {
+      if (drag) cancel();
+      else if (placing && e.isTrusted) bridge.postMessage({placement:null, toolRevision});
+      else select([]);
+    } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      bridge.postMessage("contextMenu");
+    }
+  });
+  function focus() {
+    const positions = [...selected].map(id => current.get(id)?.dot.position).filter(Boolean);
+    if (!positions.length) return;
+    const bounds = C.BoundingSphere.fromPoints(positions);
+    bounds.radius = Math.max(500, bounds.radius);
+    scene.camera.flyToBoundingSphere(bounds, {duration:0.7});
+  }
+  return {sync, focus, setPlacement, reset() { setPlacement(false); cancel(); sync([], false); }};
+}

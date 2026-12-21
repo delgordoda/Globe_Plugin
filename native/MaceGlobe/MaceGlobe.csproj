@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <MaceDir Condition="'$(MaceDir)' == ''">C:\Program Files\Battlespace Simulations\MACE</MaceDir>
+    <Description>Offline Cesium mission globe</Description><Product>MACEPlugIn</Product><AssemblyName>MaceGlobePlugIn</AssemblyName>
+    <Cesium>node_modules\cesium</Cesium>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MaceDir)\BSI-MapEngine-Lib.dll;$(MaceDir)\BSILib.dll;$(MaceDir)\BSI-Avalonia-Lib.dll;$(MaceDir)\SimulationLibrary.dll;$(MaceDir)\SignalGenerator.dll;$(MaceDir)\Avalonia.Base.dll;$(MaceDir)\Avalonia.Controls.dll;$(MaceDir)\Avalonia.Controls.WebView.dll;$(MaceDir)\SkiaSharp.dll;$(MaceDir)\CommunityToolkit.Mvvm.dll" Private="false" />
+    <Content Include="node_modules\milsymbol\dist\milsymbol.js" Link="www\milsymbol.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="node_modules\milsymbol\LICENSE" Link="notices\milsymbol-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="www\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(Cesium)\Build\Cesium\**\*" Link="www\cesium\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(Cesium)\LICENSE.md;$(Cesium)\ThirdParty*.json" Link="notices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="$(PkgMicrosoft_Web_WebView2)\lib_manual\netcoreapp3.0\Microsoft.Web.WebView2.Core.dll" />
+    <PackageReference GeneratePathProperty="true" ExcludeAssets="all" Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt" Link="notices\WebView2-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireAssets" BeforeTargets="Build" Condition="!Exists('$(Cesium)\Build\Cesium\Cesium.js')">
+    <Error Text="Run npm ci --ignore-scripts in native/MaceGlobe first." />
+  </Target>
+</Project>

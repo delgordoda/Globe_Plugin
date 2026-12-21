@@ -1,0 +1,170 @@
+using BSI.MACE;
+using BSI.MACE.GIS;
+
+namespace MaceGlobe;
+
+// Lifetime is one overlay snapshot. The map store can omit Z even on aircraft routes.
+internal sealed class OverlayHeights(IMission mission)
+{
+    private readonly Dictionary<(long, long), double> platforms = new();
+    private readonly Dictionary<(long, long), double> waypoints = new();
+    private readonly Dictionary<(long, long), double?> ground = new();
+    private readonly Dictionary<(long, long), string> platformIds = new();
+    public string? PlatformId(double lat, double lon) => platformIds.GetValueOrDefault(MissionReader.Key(lat, lon));
+
+    public static double? ToEllipsoid(double lat, double lon, double msl)
+    {
+        if (!double.IsFinite(msl)) return null;
+        try
+        {
+            var value = msl + new GeoPoint(lat, lon).GeoidHeightInMeters;
+            return double.IsFinite(value) ? value : null;
+        }
+        catch { return null; }
+    }
+
+    private readonly List<(double lat, double lon, double radius, double msl)> orbits = [];
+
+    private readonly List<(double lat, double lon, double msl)> planned = [];
+
+    private static double Distance(double lat, double lon, double y, double x)
+    {
+        const double rad = Math.PI / 180;
+        var a = Math.Pow(Math.Sin((lat-y)*rad/2), 2) +
+            Math.Cos(lat*rad)*Math.Cos(y*rad)*Math.Pow(Math.Sin((lon-x)*rad/2), 2);
+        return 12742017.6 * Math.Asin(Math.Sqrt(Math.Clamp(a, 0, 1)));
+    }
+
+    public double? Orbit(double lat, double lon, double radius)
+    {
+        foreach (var o in orbits)
+            if (Math.Abs(o.radius-radius) <= Math.Max(5, radius*.02) &&
+                Distance(lat, lon, o.lat, o.lon) < Math.Max(5, radius*.01)) return o.msl;
+        return null;
+    }
+
+    public double? OrbitPath(BSI.SimulationLibrary.Formulas.Geographic[] points)
+    {
+        if (points.Length < 5) return null;
+        foreach (var o in orbits)
+        {
+            var hits = 0;
+            for (var i = 0; i < 9; i++)
+            {
+                var p = points[i*(points.Length-1)/8];
+                if (Math.Abs(Distance(p.Latitude,p.Longitude,o.lat,o.lon)-o.radius) <= Math.Max(5,o.radius*.02)) hits++;
+            }
+            if (hits >= 7) return o.msl;
+        }
+        // A planned ring can be a sampled path with no vertex at its waypoint.
+        // Only search closed loops and require a constant radius about that waypoint.
+        if (points.Length < 9 || planned.Count == 0) return null;
+        var first = points[0];
+        double Range(int i, double y, double x) =>
+            Distance(points[i].Latitude, points[i].Longitude, y, x);
+        var diameter = Range(points.Length / 2, first.Latitude, first.Longitude);
+        if (diameter < 10 || Range(points.Length - 1, first.Latitude, first.Longitude) > diameter * .2)
+            return null;
+        foreach (var center in planned)
+        {
+            var radius = Range(0, center.lat, center.lon);
+            if (Math.Abs(radius * 2 - diameter) > diameter * .05) continue;
+            var circular = true;
+            for (var i = 1; i <= 12; i++)
+                if (Math.Abs(Range(i * (points.Length - 1) / 12, center.lat, center.lon) - radius) > radius * .02)
+                {
+                    circular = false;
+                    break;
+                }
+            if (circular) return center.msl;
+        }
+        return null;
+    }
+
+    public void Add(string id, IPhysicalEntity entity, double lat, double lon, double? height)
+    {
+        try
+        {
+            var controller = entity.Controller;
+            if ((entity.IsLoitering || controller.IsLoitering) && controller.LoiterCenter is { } center &&
+                controller.LoiterRadius_m is > 0 and < 20000000 && double.IsFinite(entity.AltitudeMSL_m))
+                orbits.Add((center.Latitude_degrees, center.Longitude_degrees,
+                    controller.LoiterRadius_m, entity.AltitudeMSL_m));
+        }
+        catch { /* Some entities do not expose a flight controller. */ }
+        platformIds.TryAdd(MissionReader.Key(lat, lon), id);
+        if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
+        try
+        {
+            Node? previous = height.HasValue ? new Node(lat, lon, height.Value) : null;
+            foreach (var waypoint in entity.Waypoints)
+            {
+                if (waypoints.Count >= 4000 || legs.Count >= 4000) break;
+                try
+                {
+                    var point = waypoint.Position;
+                    var y = point.Latitude_degrees;
+                    var x = point.Longitude_degrees;
+                    if (y is not (>= -90 and <= 90) || x is not (>= -180 and <= 180)) continue;
+                    // MACE resolves AGL against the active GIS provider, including ARMOR.
+                    var msl = waypoint.IntendedAltitudeMSL_m;
+                    if (ToEllipsoid(y, x, msl) is not double z) { previous = null; continue; }
+                    var next = new Node(y,x,z);
+                    if (previous is Node start) legs.Add((start,next));
+                    previous = next;
+                    if (waypoints.TryAdd(MissionReader.Key(y, x), z)) planned.Add((y, x, msl));
+                }
+                catch { /* A single removed waypoint must not discard the rest of the route. */ }
+            }
+        }
+        catch { /* The host may replace the route during enumeration. */ }
+    }
+
+    private readonly record struct Node(double Lat, double Lon, double Z);
+    private readonly List<(Node start, Node end)> legs = [];
+
+    public double? LegHeight(double lat, double lon)
+    {
+        if (waypoints.TryGetValue(MissionReader.Key(lat, lon), out var plannedZ)) return plannedZ;
+        double? result = null;
+        double best = 25;
+        foreach (var (a,b) in legs)
+        {
+            if (lat < Math.Min(a.Lat,b.Lat)-.1 || lat > Math.Max(a.Lat,b.Lat)+.1) continue;
+            var span = Distance(a.Lat,a.Lon,b.Lat,b.Lon);
+            if (span < .1) continue;
+            var left = Distance(a.Lat,a.Lon,lat,lon);
+            if (left > span+5) continue;
+            var right = Distance(b.Lat,b.Lon,lat,lon);
+            var error = Math.Max(0, left + right - span) * span;
+            if (error >= best) continue;
+            best = error;
+            result = a.Z + (b.Z-a.Z)*left/(left+right);
+        }
+        return result;
+    }
+
+    public bool IsWaypoint(double lat, double lon) => waypoints.ContainsKey(MissionReader.Key(lat, lon));
+
+    public double? Match(double lat, double lon, bool route = false)
+    {
+        var key = MissionReader.Key(lat, lon);
+        if (route && waypoints.TryGetValue(key, out var planned)) return planned;
+        if (platforms.TryGetValue(key, out var live)) return live;
+        return waypoints.TryGetValue(key, out planned) ? planned : null;
+    }
+
+    public double? Ground(double lat, double lon)
+    {
+        var key = MissionReader.Key(lat, lon);
+        if (ground.TryGetValue(key, out var height)) return height;
+        if (ground.Count >= 256) return null;
+        try
+        {
+            var data = mission.GetLocationData(new GeoPoint(lat, lon), false, false);
+            if (data.isValid) height = ToEllipsoid(lat, lon, data.ElevationMSL_m);
+        }
+        catch { /* Leave without Z for Cesium terrain clamping. */ }
+        return ground[key] = height;
+    }
+}

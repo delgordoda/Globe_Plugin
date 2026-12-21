@@ -1,0 +1,88 @@
+# MACE Globe for MACE 2026
+
+Windows x64 companion for the installed MACE 2026 build. See the [API review](docs/mace-2026-plugin-feasibility.md). This project uses the host Avalonia NativeWebView directly to avoid browser navigation controls. The managed WebView2 SDK wraps the existing native handle. Cesium supplies offline rendering and Natural Earth II without the ArcGIS browser shell.
+
+From the repository root with .NET 10 SDK, Node 22.17 or later and npm installed, run
+
+```powershell
+npm.cmd --prefix native/MaceGlobe ci --ignore-scripts
+dotnet build MaceGlobe.slnx -c Release
+```
+
+Override the installation directory with `-p:MaceDir="D:\MACE"` if needed. Rebuild against the target MACE installation. No MACE assemblies ship with this build.
+
+## First activation
+
+Use a non-operational MACE installation with WebView2 and WebGL available. With MACE closed, copy `MaceGlobePlugIn.dll` from `native/MaceGlobe/bin/Release/net10.0-windows` to `C:\Users\Public\Documents\MACE\Plugins`. From the same build folder, copy `Microsoft.Web.WebView2.Core.dll`, `notices` and `www` into the `MaceGlobe` subfolder there. Enable MACE Globe in the user plug-in settings. To roll back, disable it, exit MACE, then remove only that DLL and the MaceGlobe subfolder.
+
+Search for globe in the MACE ribbon search. Enable MaceGlobePlugIn if disabled, then choose MACE Globe. The globe never opens by itself. Start it from the ribbon button or the map menu each time. The first nonempty snapshot frames the mission. Fit mission recenters it and World returns to global view. The status line shows MACE time and state. Zoom in for names. The preview samples up to 500 current physical entities at 4 Hz using the mission dictionary keys. The globe can change the operator?s map selection. Operator-selected native menu actions can change the mission.
+
+## Ribbon menu
+
+Every globe setting is on the dropdown of the **MACE Globe** button in the View ribbon. Nothing is drawn over the map except the optional map controls. Clicking the button itself opens or closes the globe. The dropdown holds **Show globe**, **Attach to MACE**, **3D view**, **2D view**, **MACE map**, **MACE overlays**, **MACE terrain**, **Camera controls**, **Fit mission** and **World view**, with check marks for the current state. **Attach to MACE**, **3D view**, **MACE map**, **MACE overlays**, **MACE terrain** and **Camera controls** are all on by default. Settings are kept while MACE runs, including across switches between the primary map and the floating window, and are not saved to disk. The operator reported on December 20, 2026 that the dropdown works.
+
+## Primary map preview
+
+**Attach to MACE** in the ribbon dropdown is on by default, so the globe opens in place of the MACE map. The plug-in requests an Avalonia overlay anchored to the central MACE map. The original map remains underneath. Click the MACE Globe ribbon button again, or clear **Show globe**, to remove the overlay. Clear **Attach to MACE** to use a separate window. Switching containers recreates the view and resets the camera. The settings are kept.
+
+The plug-in looks for one visible MapViewerView in the main window and an available adorner layer. If it cannot identify that target, it keeps the floating view. Interact with the main ribbon and retry if MACE was already open when the plug-in initialized.
+
+This preview depends on the MACE 2026 visual layout. It does not register a replacement map engine or forward editing tools to Cesium. Return to the original map before editing. The plug-in clips the WebView2 child window and Avalonia overlay around the File menu, open popups and dialog panels. The rest of the globe remains visible. The operator reported on December 20, 2026 that menus, toolbar flyouts and dialogs display correctly over the globe. On the installed MACE 2026 host, primary startup, viewport alignment, resizing, 2D switching, floating, re-embedding, returning to the native map and canceling the quit dialog were verified with an empty mission. Other dialogs, keyboard focus and populated missions still need verification in embedded mode.
+
+## Cursor read-out
+
+In primary map mode only, the globe passes the visible terrain point under the pointer (falling back to the ellipsoid) to MACE's own status bar read-out, the same one the native map feeds. MACE then formats the location, elevation and bullseye fields itself, so coordinate format, units, terrain source label, colors and tooltips match the native map, and the last read-out stays when the pointer leaves. MACE 2026 has no plug-in interface for this, so the plug-in reaches the main window's read-out provider by name, including one non-public field. If a MACE update moves it, the read-out stops updating. The floating window never touches the MACE status bar and has no read-out. Alt-hover bearing to the current platform is not forwarded. Values are display-only and are not retained. The operator reported on December 20, 2026 that the read-out works in primary mode.
+
+## Map controls
+
+A compact column of controls sits at the top left of the globe: zoom in, zoom out, drag mode, compass and fit mission. Zoom repeats while held. Drag mode switches a primary-button or one-finger drag between moving the map and turning and tilting it, which helps on a trackpad. The compass needle points north and a click faces the view north. Drag mode and the compass are disabled in 2D. **Camera controls** in the ribbon dropdown hides or shows the column. With keyboard focus on the globe, arrow keys pan, `+` and `-` zoom, Shift with the arrow keys tilts and turns, and `N` faces north. The buttons are also reachable with Tab and activate with Enter or Space. The operator reported on December 20, 2026 that the controls work.
+
+The globe pane shows only the map and these controls. The plug-in shows a one-line message under the map only when something is wrong, such as WebView2 failing to start, the mission being unavailable or no MACE map tiles loading. Terrain coverage gaps are filled silently at ellipsoid height 0 m. Cesium ion is not used and its credit display is hidden. Licenses ship in the `notices` folder.
+
+## MACE map imagery
+
+**MACE map** in the ribbon dropdown drapes the MACE map over the globe. It is on by default whenever the main MACE map can be found, in both primary and floating modes. The page requests each tile over the validated bridge. The plug-in answers by asking the MACE map engine to render that tile area with the raster layers and styling MACE currently shows, so no map files are read or reprojected by the plug-in. Tiles are rendered at 512 pixels on demand and held in memory only. MACE vector layers such as roads and buildings are not included yet. The tile grid follows the MACE map projection, Web Mercator or geographic. Natural Earth stays underneath as a fallback where MACE has nothing to draw.
+
+When layers or their settings change in MACE, the map engine reports that its tiles are stale and the globe requests them again, at most every two seconds. The map engine's snapshot call is public in the installed MACE 2026 assemblies but is not covered by the BSI API documentation, so a MACE update may change it. If it does, the globe keeps Natural Earth. The operator reported on December 20, 2026 that the MACE map drapes on the globe.
+
+Terrain needs an elevation source in MACE, such as ARMOR terrain through the HM10 plug-in. Outside the coverage of the enabled sources **MACE terrain** stays flat.
+
+## MACE overlays
+
+**MACE overlays** in the ribbon dropdown, on by default, mirrors what the MACE 2D map draws. Twice a second the plug-in reads the visible layers of the main map's shared shape store and sends their icons, text, lines, polygons and circles to the globe with MACE's own images, sizes, colors, rotation and pixel offsets. Layers switched off in MACE disappear from the globe, and the MACE icon size and text size settings carry over because they are properties of the shapes themselves. Icons and text use the current platform altitude at a matching location. Waypoints and route vertices use MACE intended MSL altitude, which includes local terrain for AGL waypoints. The active MACE GIS provider (including ARMOR when selected) supplies missing point elevations. Route segments interpolate between known heights. Matching is by coordinates, so stacked waypoints at one location can be ambiguous. Other symbols and drawings use MACE Geographic altitude in meters MSL, converted to ellipsoid height. Ground lines, polygon fills and rings use Cesium terrain draping. Active loiter circles and sampled arcs matching the controller center and radius use aircraft MSL altitude. Closed circular paths centered on a planned waypoint can use its intended altitude. Missing vertex heights can also come from drawing altitude limits in MSL or AGL feet. Unresolved all-zero paths remain on terrain. Noncircular orbits and overlapping routes can be ambiguous. Recognized routes and orbit outlines draw solid, including circles centered on waypoints. Zero within a path containing other heights means sea level. Rings use the matched platform height or their center height. The 2D store cannot distinguish omitted Z from an explicit all-zero sea-level drawing. While MACE overlays are on the globe, the built-in MIL-STD-2525C symbols and labels are hidden so platforms are not drawn twice. Switch **MACE overlays** off to get them back.
+
+In Primary mode, right-click or Alt-click the globe to open a MACE menu with View, Map layers and Camera controls. Right-drag still zooms. Click a platform to select it in MACE. Shift-click toggles membership. Shift-drag replaces the selection with the displayed platform centers in the box. Click empty space or press Escape to clear. Cyan rings reflect MACE selection. Right-clicking a selected platform preserves the group. Use **Selected platforms** to zoom to the group or clear it. Shift+F10 also opens the menu.
+
+Choose **Return to MACE map** to close the globe and use the original 2D command menus. The plug-in contributes **Open MACE Globe attached to MACE** to the original map background, entity, aggregate and selection menus. The globe attempts to display the original MACE platform, group and background submenu trees above its own controls. Selecting an enabled native item invokes its MACE callback. Reopen the menu if the selection changes. Use the original map for tools that require further 2D clicks, waypoint placement or viewer follow. This adapter depends on internal MACE 2026 menu builders. If unavailable, the globe falls back to its own menu. Selection is limited to the current 500-platform snapshot. Overlapping icons can be ambiguous. See [ARMOR content findings](docs/armor-content.md).
+
+Not mirrored yet: shapes MACE draws with custom code rather than standard shape types, screen-anchored items such as the scale bar and HUD text, animated sprites, per-window layers such as hover labels, fill patterns, arrowheads and line dash patterns beyond a plain dash. A frame carries at most 4000 shapes and 1500 points per shape. The shape store is public in the installed MACE 2026 assemblies but is not covered by the BSI API documentation. Overlay data is held in memory only. Built but not yet verified in the host.
+
+## Symbols and heights
+
+MACE converts CoT types to MIL-STD-2525C codes. The bundled milsymbol renderer draws them locally. Blue maps to friendly, red to hostile and neutral to neutral. Missing codes use a generic domain frame. This mapping is provisional and may differ from a mission-specific affiliation scheme.
+
+Labels show meters above mean sea level. The globe adds the MACE geoid height to obtain ellipsoid height for 3D positioning. Missing height data falls back to the ellipsoid with a label warning.
+
+Choose **MACE terrain** from the ribbon dropdown and zoom in. The preview samples a 17 by 17 geographic grid per tile at levels 7 through 18, with up to six outstanding requests. Coarser tiles use the ellipsoid. Finer views upsample the level 18 mesh. Missing samples and timed-out requests use zero ellipsoid height. Toggle terrain off and on to refresh coverage after GIS sources load. The preview uses nonblocking loading options and yields between batches, but an individual MACE GIS call can still delay the UI.
+
+WebView2 uses an InPrivate session and a dedicated LocalAppData/MaceGlobe profile. The packaged Cesium bundle requires dynamic evaluation and blob scripts for its worker bootstrap. Keep the packaged page isolated from remote content. Use synthetic data until host threading, offline behavior, runtime profile privacy, close/reopen cleanup and mission reset behavior are verified. The page accepts current snapshots only and drops markers after three seconds without updates. The plug-in uses a local virtual hostname and no server. WebView2 runtime behavior outside the page has not been audited.
+
+## Verification
+
+MACE loaded the plug-in and displayed local Natural Earth imagery in both 2D and 3D. The operator manually verified live platform synchronization on December 20, 2026. The new symbols, terrain, altitude and load limits beyond the current preview remain unverified.
+
+See the [roadmap](docs/roadmap.md) for composition-based WebView2 rendering after core integration.
+
+## Mission Rehearsal Tool graphics
+
+Enable **MACE overlays** and display the desired plot in MRT. Globe reads visible MACE coverage and extent mask images and drapes them above the base map with the host opacity. LOS, RF and detection-window graphics must be published to the shared map layers. No analysis is recomputed. Meter-sized images use an approximate footprint. Screen-only graphics and rasters larger than 8192 pixels on either side are unsupported.
+
+Colored waypoint-leg runs use MACE stroke colors and interpolate missing heights along matching route legs. The renderer raises these lines one meter to reduce overlap with the base route. Coincident routes at different altitudes can be ambiguous. Mask visuals depend on MACE 2026 internal types. Verify alignment and visibility after host updates.
+
+## Mission Builder placement
+
+In Primary mode, drag a Mission Builder catalog entry onto visible terrain. A temporary transparent window receives native catalog drops above WebView2.
+
+For click placement, select a catalog entry, then choose **Add selected platform** from the globe right-click menu or **View ? MACE Globe** dropdown. Click visible terrain when the crosshair appears. This option works independently of the host?s repeat-placement mode, which can arm after a successful drop. Escape cancels the armed placement tool. The globe passes the operator's gesture to MACE's existing drop handler or armed placement tool. Host preferences govern repeated placement. No platform definition or command comes from the embedded page.
+
+This integration uses MACE 2026 internal input handlers. Catalog drops require Avalonia to receive the drag over WebView2 and the underlying 2D map to represent the picked location. Drops that fail the coordinate round trip are ignored. Existing platform moves, files and group-template member drags are outside this handler. Live host verification is pending.
