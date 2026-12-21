@@ -23,7 +23,7 @@ function start(C) {
   scene.renderError.addEventListener(fail);
   const terrain = terrainControl(C, scene, bridge);
   const maceMap = imageryControl(C, scene, bridge);
-  const points = scene.primitives.add(new C.BillboardCollection());
+  const points = scene.primitives.add(new C.BillboardCollection({scene}));
   function icon(dot, sidc) {
     let symbol;
     try { symbol = new ms.Symbol(sidc, { size: 26, outlineWidth: 2 }); } catch {}
@@ -33,12 +33,14 @@ function start(C) {
     }
     dot.setImage(sidc, () => symbol.asCanvas());
   }
-  const labels = scene.primitives.add(new C.LabelCollection());
-  keepSymbolsVisible(C, scene, points, labels);
+  const labels = scene.primitives.add(new C.LabelCollection({scene}));
+  anchorSymbols(C, scene, points, labels);
   // The built-in symbols step aside while the MACE map's own overlays are shown.
   const overlays = overlayControl(C, scene, on => { points.show = labels.show = !on; });
+  const beams = beamControl(C, scene);
   const current = new Map();
   const navigation = navigationControl(C, scene, () => fit());
+  const link = viewLink(C, widget, bridge);
   let three = true;
   function mode(next) {
     three = next;
@@ -60,11 +62,15 @@ function start(C) {
       if (typeof data.placing === "boolean") { selection.setPlacement(data.placing, data.toolRevision); return; }
       if (data.tile !== undefined) { terrain.receive(data); return; }
       if (data.mapTile !== undefined) { maceMap.tile(data); return; }
+      if (Array.isArray(data.beams)) { beams.receive(data.beams); return; }
       if (data.overlay) { overlays.receive(data.overlay); return; }
+      if (data.brightness !== undefined) { maceMap.brightness(data.brightness); return; }
       if (data.imagery !== undefined) { maceMap.receive(data.imagery, data.revision); return; }
       // The MACE ribbon menu owns these settings and sends them here.
+      if (data.viewport !== undefined) { link.receive(data.viewport); return; }
       if (data.options) {
         const o = data.options;
+        if (!o.three || !o.overlays) beams.receive([]);
         if (Boolean(o.three) !== three) mode(Boolean(o.three));
         maceMap.enable(Boolean(o.map));
         terrain.enable(Boolean(o.terrain));
@@ -75,11 +81,15 @@ function start(C) {
       if (data.action === "fit") { fit(); return; }
       if (data.action === "home") { scene.camera.flyHome(0.7); return; }
       if (!Number.isInteger(data.sequence) || !Array.isArray(data.markers) || data.markers.length > 500) return;
-      if (data.reset) terrain.reset();
+      beams.platforms(data.markers);
+      if (data.reset) { terrain.reset(); beams.receive([]); }
       clearTimeout(expiry);
       expiry = setTimeout(() => {
         terrain.reset();
-        overlays.receive({s: []});
+        beams.receive([]);
+        beams.platforms([]);
+        overlays.receive({clear: true, s: []});
+        bridge.postMessage("reloadOverlays");
         points.removeAll();
         labels.removeAll();
         current.clear();
@@ -94,14 +104,19 @@ function start(C) {
         let item = current.get(id);
         if (!item) {
           item = {
-            dot: points.add({position, id, disableDepthTestDistance: Number.POSITIVE_INFINITY}),
-            label: labels.add({position, id, disableDepthTestDistance: Number.POSITIVE_INFINITY, font: "bold 14px sans-serif", showBackground: true,
+            dot: points.add({position, id}),
+            label: labels.add({position, id, font: "400 14px sans-serif", showBackground: true,
               pixelOffset: new C.Cartesian2(24, 0),
               distanceDisplayCondition: new C.DistanceDisplayCondition(0, 1800000)}),
           };
           current.set(id, item);
         }
         item.dot.position = item.label.position = position;
+        if (height == null) {
+          item.dot.heightReference = item.label.heightReference = C.HeightReference.CLAMP_TO_GROUND;
+        } else if (item.dot.heightReference === C.HeightReference.CLAMP_TO_GROUND) {
+          item.dot.heightReference = item.label.heightReference = C.HeightReference.NONE;
+        }
         if (item.sidc !== sidc) {
           icon(item.dot, sidc);
           item.sidc = sidc;
@@ -117,7 +132,7 @@ function start(C) {
       }
       if (data.reset) selection.reset();
       selection.sync(data.selected, data.primary);
-      if (first && current.size) fit();
+      if (first && current.size && !link.active()) fit();
       first = !current.size;
       bridge.postMessage(data.sequence);
     } catch { fail(); }

@@ -9,6 +9,15 @@ function imageryControl(C, scene, bridge) {
   let revision;
   let layer;
   let next = 0;
+  // Include Natural Earth and any MACE tiles still visible during a refresh.
+  // Overlay imagery, text and symbols retain their own colors.
+  const maps = new Set([scene.imageryLayers.get(0)]);
+  let brightness = 1;
+
+  function remove(old) {
+    maps.delete(old);
+    scene.imageryLayers.remove(old, true);
+  }
 
   function settle(id, image) {
     const job = pending.get(id);
@@ -60,15 +69,22 @@ function imageryControl(C, scene, bridge) {
     if (wanted && scheme !== null) {
       const source = provider(scheme === "g");
       layer = scene.imageryLayers.addImageryProvider(source, Math.min(1, scene.imageryLayers.length));
+      layer.brightness = brightness;
+      maps.add(layer);
       source.layer = layer;
     }
     if (!old) return;
     // Keep the previous tiles up briefly so a refresh does not flash the base imagery.
-    if (layer) setTimeout(() => scene.imageryLayers.remove(old, true), 2500);
-    else scene.imageryLayers.remove(old, true);
+    if (layer) setTimeout(() => remove(old), 2500);
+    else remove(old);
   }
 
   return {
+    brightness(value) {
+      if (!Number.isFinite(value) || value < 0 || value > 1) return;
+      brightness = value;
+      for (const map of maps) map.brightness = value;
+    },
     enable(on) {
       if (on === wanted) return;
       wanted = on;

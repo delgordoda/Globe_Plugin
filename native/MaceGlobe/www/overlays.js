@@ -1,19 +1,23 @@
 "use strict";
 
-// Render annotation pixels above terrain without drawing through the planet.
-function keepSymbolsVisible(C, scene, ...collections) {
-  const horizon = new C.EllipsoidalOccluder(scene.globe.ellipsoid);
-  const surface = new C.Cartesian3();
+// Use terrain depth for symbols as well as geometry. Recheck elevated
+// anchors after terrain tiles refine so a ground platform cannot sink.
+function anchorSymbols(C, scene, ...collections) {
+  const point = new C.Cartographic();
+  let refresh = 0;
   scene.preUpdate.addEventListener(() => {
-    const globe = scene.mode === C.SceneMode.SCENE3D;
-    if (globe) horizon.cameraPosition = scene.camera.positionWC;
+    const now = performance.now();
+    if (now < refresh || scene.mode !== C.SceneMode.SCENE3D) return;
+    refresh = now + 500;
     for (const collection of collections) {
       if (!collection.show) continue;
       for (let i = 0; i < collection.length; i++) {
         const symbol = collection.get(i);
-        // A negative ellipsoid height can still be on the visible terrain.
-        symbol.show = !globe || horizon.isPointVisible(symbol.position) ||
-          horizon.isPointVisible(scene.globe.ellipsoid.scaleToGeodeticSurface(symbol.position, surface));
+        if (!symbol.position || symbol.heightReference === C.HeightReference.CLAMP_TO_GROUND) continue;
+        if (!C.Cartographic.fromCartesian(symbol.position, scene.globe.ellipsoid, point)) continue;
+        const ground = scene.globe.getHeight(point);
+        if (ground !== undefined) symbol.heightReference = point.height <= ground + 1
+          ? C.HeightReference.CLAMP_TO_TERRAIN : C.HeightReference.NONE;
       }
     }
   });
@@ -24,7 +28,7 @@ function keepSymbolsVisible(C, scene, ...collections) {
 function overlayControl(C, scene, changed) {
   const billboards = scene.primitives.add(new C.BillboardCollection({scene}));
   const labels = scene.primitives.add(new C.LabelCollection({scene}));
-  keepSymbolsVisible(C, scene, billboards, labels);
+  anchorSymbols(C, scene, billboards, labels);
   const lines = scene.primitives.add(new C.PolylineCollection());
   const fills = scene.primitives.add(new C.PrimitiveCollection());
   const images = new Map();
@@ -115,6 +119,28 @@ function overlayControl(C, scene, changed) {
       : !s.pts.some((v, i) => i % 3 === 2 && Number.isFinite(v));
   }
 
+  const animated = new Set();
+
+  function showFrame(item, key) {
+    if (item.key === key) return;
+    item.url = images.get(key);
+    item.billboard.setImage(key, item.url);
+    item.key = key;
+  }
+
+  // Use one monotonic clock across position updates. Only swap the texture,
+  // keeping the same pick target, heading, dimensions and altitude.
+  function animate(item, seconds) {
+    const index = Math.floor(seconds / item.period) % item.frames.length;
+    showFrame(item, item.frames[index] ?? item.frames[0]);
+  }
+
+  scene.preUpdate.addEventListener(() => {
+    if (!animated.size) return;
+    const seconds = performance.now() / 1000;
+    for (const item of animated) animate(item, seconds);
+  });
+
   const draw = {
     r(s, item) {
       const url = images.get(s.k);
@@ -130,12 +156,22 @@ function overlayControl(C, scene, changed) {
     i(s, item) {
       const url = images.get(s.k);
       if (!url || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
-      const b = item.billboard ??= billboards.add({disableDepthTestDistance: Number.POSITIVE_INFINITY});
+      const b = item.billboard ??= billboards.add({});
       place(b, s.p);
       b.id = s.platform;
       item.move = s.move;
-      item.url = url;
-      if (item.key !== s.k) { b.setImage(s.k, url); item.key = s.k; }
+      if (Array.isArray(s.frames) && s.frames.length > 1 && s.frames.length <= 201 &&
+          s.frames[0] === s.k && s.frames.every(key => images.has(key)) &&
+          Number.isFinite(s.period) && s.period > 0) {
+        item.frames = s.frames;
+        item.period = s.period;
+        animate(item, performance.now() / 1000);
+        animated.add(item);
+      } else {
+        animated.delete(item);
+        item.frames = undefined;
+        showFrame(item, s.k);
+      }
       b.width = C.Math.clamp(Number(s.w) || 24, 2, 512);
       b.height = C.Math.clamp(Number(s.h) || 24, 2, 512);
       // MACE turns icons clockwise from north in degrees.
@@ -147,16 +183,16 @@ function overlayControl(C, scene, changed) {
     },
     t(s, item) {
       if (typeof s.s !== "string" || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
-      const l = item.label ??= labels.add({disableDepthTestDistance: Number.POSITIVE_INFINITY});
+      const l = item.label ??= labels.add({});
       place(l, s.p);
       // Cesium groups CRLF as one glyph but indexes line breaks by UTF-16 offset.
       l.text = s.s.replace(/\r\n?/g, "\n");
       const readout = Boolean(s.b);
       const size = C.Math.clamp(Number(s.z) || 12, 6, 72);
-      const weight = s.bold || readout ? "700 " : "";
+      const weight = s.bold && !readout ? "700 " : "400 ";
       l.font = weight + size + (readout ? 'px "Segoe UI", sans-serif' : "px sans-serif");
       const ink = color(s.c, C.Color.WHITE);
-      // Brighten the glyph edges too. Saturated lime already peaks at 1.0.
+      // Keep the bright, opaque fill without thickening the glyphs.
       const bright = readout && ink.alpha > 0;
       const peak = Math.max(ink.red, ink.green, ink.blue);
       const gain = bright && peak > 0 ? Math.min(1.5, 1 / peak) : 1;
@@ -164,11 +200,11 @@ function overlayControl(C, scene, changed) {
         ? new C.Color(ink.red * gain, ink.green * gain, ink.blue * gain, 1)
         : ink;
       l.backgroundPadding = readout ? new C.Cartesian2(1, 1) : new C.Cartesian2(7, 5);
-      const outline = bright ? l.fillColor : color(s.oc);
+      const outline = bright ? undefined : color(s.oc);
       l.style = outline ? C.LabelStyle.FILL_AND_OUTLINE : C.LabelStyle.FILL;
       if (outline) {
         l.outlineColor = outline;
-        l.outlineWidth = bright ? 1 : Number(s.ow) || 1;
+        l.outlineWidth = Number(s.ow) || 1;
       }
       const back = color(s.b);
       l.showBackground = Boolean(back);
@@ -257,6 +293,7 @@ function overlayControl(C, scene, changed) {
   }
 
   function remove(item) {
+    animated.delete(item);
     if (item.raster) scene.imageryLayers.remove(item.raster, true);
     if (item.groundLine) fills.remove(item.groundLine);
     if (item.billboard) billboards.remove(item.billboard);
@@ -307,11 +344,16 @@ function overlayControl(C, scene, changed) {
       return icons;
     },
     receive(data) {
+      if (data.clear) images.clear();
       moves = Array.isArray(data.moves) ? data.moves : [];
+      let iconCount = 0;
+      for (const key of images.keys()) if (key.startsWith("i")) iconCount++;
       if (data.images && typeof data.images === "object") {
         for (const [key, value] of Object.entries(data.images)) {
-          if ((key.startsWith("r") || images.size < 600) && /^[ir]\d+$/.test(key) && typeof value === "string" && /^[A-Za-z0-9+/=]+$/.test(value))
+          if ((key.startsWith("r") || iconCount < 600) && /^[ir]\d+$/.test(key) && typeof value === "string" && /^[A-Za-z0-9+/=]+$/.test(value)) {
+            if (key.startsWith("i") && !images.has(key)) iconCount++;
             images.set(key, "data:image/png;base64," + value);
+          }
         }
       }
       const shapes = Array.isArray(data.s) ? data.s.slice(0, 4000) : [];

@@ -3,7 +3,7 @@
 function platformSelection(C, scene, current, bridge, overlays) {
   const canvas = scene.canvas;
   // MACE already renders selection under its icons. Only supply a halo for fallback symbols.
-  const halos = scene.primitives.add(new C.BillboardCollection(), 0);
+  const halos = scene.primitives.add(new C.BillboardCollection({scene}), 0);
   const glow = document.createElement("canvas");
   glow.width = glow.height = 64;
   const ctx = glow.getContext("2d");
@@ -62,7 +62,7 @@ function platformSelection(C, scene, current, bridge, overlays) {
     halos.removeAll();
     if (!overlays.active) {
       for (const id of selected)
-        halos.add({position: current.get(id).dot.position, image: glow, width: 48, height: 48});
+        halos.add({position: current.get(id).dot.position, heightReference: current.get(id).dot.heightReference, image: glow, width: 48, height: 48});
     }
   }
 

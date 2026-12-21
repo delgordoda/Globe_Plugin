@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using BSI.MACE.PlugInNS;
@@ -35,6 +37,76 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     private readonly OverlayReader overlays;
     private bool overlaysShown;
     private readonly GlobeOptions options;
+    private readonly BeamReader beams = new();
+    private readonly ViewLink link;
+    private readonly DispatcherTimer linkTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private bool three;
+
+    private void SyncView()
+    {
+        try
+        {
+            if (options.Linked && PlacementPage() != null && (!waiting || Environment.TickCount64 - sentAt < 3000))
+                link.Poll();
+            else link.Clear();
+        }
+        catch { link.Clear(); }
+    }
+
+    private void ClearBeams()
+    {
+        var visible = beams.HasBeams;
+        beams.Reset();
+        if (!visible || closed || core?.Source != Page) return;
+        try { core.PostWebMessageAsJson("""{"beams":[]}"""); }
+        catch { /* The page may already be closing. */ }
+    }
+
+    private void SyncBeams()
+    {
+        if (!options.Three || !options.Overlays) return;
+        try
+        {
+            var page = PlacementPage();
+            if (page == null || (waiting && Environment.TickCount64 - sentAt >= 3000))
+            {
+                ClearBeams();
+                return;
+            }
+            if (beams.Read(overlays.Store()) is { } message) page.PostWebMessageAsJson(message);
+        }
+        catch { ClearBeams(); }
+    }
+
+    private TiledMapControl? brightnessSource;
+    private float? sentBrightness;
+
+    private void BrightnessChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != TiledMapControl.BrightnessProperty) return;
+        try { SendBrightness(); }
+        catch { sentBrightness = null; } // Retry on the next frame without interrupting the host.
+    }
+
+    private void WatchBrightness(TiledMapControl? source)
+    {
+        if (brightnessSource == source) return;
+        if (brightnessSource != null) brightnessSource.PropertyChanged -= BrightnessChanged;
+        brightnessSource = source;
+        if (source != null) source.PropertyChanged += BrightnessChanged;
+    }
+
+    private void SendBrightness()
+    {
+        if (closed || !timer.IsEnabled || core?.Source != Page) return;
+        var value = brightnessSource?.Brightness ?? 1f;
+        if (!float.IsFinite(value)) return;
+        value = Math.Clamp(value, 0f, 1f);
+        if (sentBrightness == value) return;
+        core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { brightness = value }));
+        sentBrightness = value;
+    }
+
     private string? scheme;
     private int revision;
     private long revisionAt;
@@ -61,6 +133,12 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     public GlobeSurface(IMACEPlugInHost host, GlobeOptions options, Func<TiledMapControl?> mapControl)
     {
         viewer = mapControl;
+        link = new(mapControl, json =>
+        {
+            if (!closed && timer.IsEnabled && core?.Source == Page) core.PostWebMessageAsJson(json);
+        });
+        linkTimer.Tick += (_, _) => { if (options.Linked) SyncView(); SyncBeams(); };
+        view.SizeChanged += (_, _) => link.Invalidate();
         imagery = new(() => mapControl()?.Engine);
         overlays = new(mapControl);
         this.options = options;
@@ -86,12 +164,13 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     public void Dispose()
     {
         closed = true;
+        WatchBrightness(null);
         placement?.Dispose();
         placement = null;
         menu?.Dispose();
         menu = null;
         options.Changed -= SendOptions;
-        timer.Stop(); terrain.Clear(); imagery.Clear(); overlays.Clear();
+        timer.Stop(); linkTimer.Stop(); link.Clear(); beams.Reset(); terrain.Clear(); imagery.Clear(); overlays.Clear();
         view.AdapterCreated -= OnCreated;
         if (core != null) core.WebMessageReceived -= Receive;
         core = null;
@@ -119,7 +198,7 @@ internal sealed class GlobeSurface : UserControl, IDisposable
             core.NavigationStarting += (_, e) =>
             {
                 e.Cancel = e.Uri != Page;
-                timer.Stop(); terrain.Clear();
+                timer.Stop(); linkTimer.Stop(); link.Clear(); beams.Reset(); terrain.Clear();
             };
             core.WebMessageReceived += Receive;
             core.Navigate(Page);
@@ -131,6 +210,12 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     {
         if (closed || e.Source != Page || core?.Source != Page) return;
         var message = e.WebMessageAsJson;
+        if (message.Length < 160 && message.StartsWith("{\"viewport\":", StringComparison.Ordinal))
+        {
+            try { if (options.Linked && PlacementPage() != null) link.Receive(message); }
+            catch { /* Ignore invalid data or a disappearing map. */ }
+            return;
+        }
         if (message.Length < 160 && message.StartsWith("{\"move\":", StringComparison.Ordinal))
         {
             try
@@ -173,11 +258,12 @@ internal sealed class GlobeSurface : UserControl, IDisposable
         if (message == "\"clearTerrain\"") { terrain.Clear(); return; }
         if (message == "\"error\"")
         {
-            timer.Stop(); terrain.Clear();
+            timer.Stop(); linkTimer.Stop(); link.Clear(); beams.Reset(); terrain.Clear();
             Problem("Globe unavailable. Check WebGL and local assets.");
             return;
         }
-        if (message == "\"ready\"") { schemeSent = false; overlays.Restart(); timer.Start(); SendOptions(); }
+        if (message == "\"reloadOverlays\"") { beams.Reset(); overlays.Restart(); return; }
+        if (message == "\"ready\"") { sentBrightness = null; schemeSent = false; overlays.Restart(); timer.Start(); SendOptions(); }
         else if (message != sequence.ToString()) return;
         waiting = false;
     }
@@ -195,7 +281,13 @@ internal sealed class GlobeSurface : UserControl, IDisposable
 
     private void SendOptions()
     {
-        if (!closed && timer.IsEnabled && core?.Source == Page) core.PostWebMessageAsJson(options.Json);
+        if (closed || !timer.IsEnabled || core?.Source != Page) return;
+        if (three != options.Three) link.Clear();
+        three = options.Three;
+        core.PostWebMessageAsJson(options.Json);
+        linkTimer.IsEnabled = options.Linked || (three && options.Overlays);
+        beams.Reset();
+        SyncView();
     }
 
     // One-shot camera commands from the ribbon menu: "fit" or "home".
@@ -225,6 +317,8 @@ internal sealed class GlobeSurface : UserControl, IDisposable
         }
         try
         {
+            if (brightnessSource?.IsAttachedToVisualTree() != true) WatchBrightness(viewer());
+            SendBrightness();
             var available = imagery.Scheme;
             var version = imagery.Revision;
             // Layer edits arrive in bursts. Refresh the drape at most every two seconds.
@@ -248,16 +342,16 @@ internal sealed class GlobeSurface : UserControl, IDisposable
             if (showOverlays && sequence % 2 == 0)
             {
                 overlaysShown = true;
-                if (overlays.Read(frame.Heights) is { } overlay) core.PostWebMessageAsJson(overlay);
+                if (overlays.Read(frame.Heights, options.Three) is { } overlay) core.PostWebMessageAsJson(overlay);
             }
             else if (!showOverlays && overlaysShown)
             {
                 overlaysShown = false;
                 overlays.Restart();
-                core.PostWebMessageAsJson("{\"overlay\":{\"s\":[]}}");
+                core.PostWebMessageAsJson("{\"overlay\":{\"clear\":true,\"s\":[]}}");
             }
             Problem(imagery.Problem);
         }
-        catch { overlays.Drag?.Clear(); menu?.Dispose(); Problem("Mission unavailable. Retrying..."); }
+        catch { ClearBeams(); link.Clear(); overlays.Drag?.Clear(); menu?.Dispose(); Problem("Mission unavailable. Retrying..."); }
     }
 }

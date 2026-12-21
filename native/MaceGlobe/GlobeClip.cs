@@ -22,27 +22,27 @@ internal sealed class GlobeClip
         return new PixelRect(start, new PixelSize(Math.Max(0, end.X-start.X), Math.Max(0, end.Y-start.Y)));
     }
 
-    public void Update(GlobeSurface surface, TopLevel root, IEnumerable<Visual> overlays)
+    public void Update(GlobeLayout layout, GlobeSurface surface, TopLevel root, IEnumerable<Visual> overlays)
     {
         var holes = overlays.Where(v => v.IsEffectivelyVisible && TopLevel.GetTopLevel(v) != null)
             .Select(Bounds).Where(r => r.Width > 0 && r.Height > 0).ToArray();
         if (holes.Length == 0)
         {
-            if (previous.Length != 0) { surface.Clip = null; Reset(); }
+            if (previous.Length != 0) { layout.Clip = null; Reset(); }
             return;
         }
 
-        var frame = Bounds(surface);
+        var frame = Bounds(layout);
         var view = Bounds(surface.Browser);
         if (applied != 0 && frame == lastSurface && view == lastView && previous.SequenceEqual(holes)) return;
         var scale = root.RenderScaling;
-        Geometry geometry = new RectangleGeometry(new Rect(surface.Bounds.Size));
+        Geometry geometry = new RectangleGeometry(new Rect(layout.Bounds.Size));
         foreach (var h in holes)
         {
             var rect = new Rect((h.X-frame.X)/scale, (h.Y-frame.Y)/scale, h.Width/scale, h.Height/scale);
             geometry = new CombinedGeometry(GeometryCombineMode.Exclude, geometry, new RectangleGeometry(rect));
         }
-        surface.Clip = geometry;
+        layout.Clip = geometry;
         previous = holes;
         lastView = view;
         lastSurface = frame;

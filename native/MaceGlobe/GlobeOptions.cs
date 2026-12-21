@@ -4,6 +4,8 @@ namespace MaceGlobe;
 // so switching between the primary map and the floating window keeps them.
 internal sealed class GlobeOptions
 {
+    public bool Linked { get; private set; }
+    public void ToggleLink() { Linked = !Linked; Changed?.Invoke(); }
     public bool Three { get; private set; } = true;
     public bool Map { get; private set; } = true;
     public bool Terrain { get; private set; } = true;

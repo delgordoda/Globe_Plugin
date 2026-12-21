@@ -9,12 +9,12 @@ using Avalonia.VisualTree;
 using BSI.MACE.PlugInNS;
 using BSI.Avalonia.Controls;
 using BSI.MapEngine.Controls.TiledMapControl;
+using BSI.MapEngine.Controls.TiledMapControl.MapViewer;
 
 namespace MaceGlobe;
 
 internal sealed class GlobePresenter : IDisposable
 {
-    private const string MapType = "BSI.MapEngine.Controls.TiledMapControl.MapViewer.MapViewerView";
     private readonly IMACEPlugInHost host;
     private readonly IMACEPlugInHostAvalonia ui;
     private readonly IDisposable opened;
@@ -29,7 +29,16 @@ internal sealed class GlobePresenter : IDisposable
     public event Action? StateChanged;
     private WeakReference<Window>? owner;
     private Window? floating;
-    private Control? target;
+    private MapViewerView? target;
+    private GlobeLayout? layout;
+    public bool Split { get; private set; }
+
+    public void ToggleSplit()
+    {
+        Split = !Split;
+        layout?.SetSplit(Split);
+        StateChanged?.Invoke();
+    }
     private Control? modalHost;
     private TopLevel? mapRoot;
     private BackstageMenu[] backstageMenus = [];
@@ -95,17 +104,16 @@ internal sealed class GlobePresenter : IDisposable
 
     // The main MACE map control, read for its imagery engine and overlay shapes.
     private TiledMapControl? FindControl() => disposed ? null :
-        MainWindow()?.GetVisualDescendants().OfType<TiledMapControl>().FirstOrDefault();
+        (target ?? FindMap())?.MapControl;
 
-    private Control? FindMap()
+    private MapViewerView? FindMap()
     {
         var main = MainWindow();
         if (main is null) return null;
-        var maps = main.GetVisualDescendants().OfType<Control>()
-            .Where(c => c.GetType().FullName == MapType && c.IsEffectivelyVisible &&
+        var maps = main.GetVisualDescendants().OfType<MapViewerView>()
+            .Where(c => c.IsEffectivelyVisible &&
                         c.Bounds.Width >= 360 && c.Bounds.Height >= 240).Take(2).ToArray();
-        return maps.Length == 1 && AdornerLayer.GetAdornerLayer(maps[0]) != null &&
-            AdornerLayer.GetAdorner(maps[0]) == null ? maps[0] : null;
+        return maps.Length == 1 ? maps[0] : null;
     }
 
     public void Show()
@@ -145,6 +153,8 @@ internal sealed class GlobePresenter : IDisposable
     {
         if (disposed) return;
         var map = embed ? FindMap() : null;
+        if (map != null && (AdornerLayer.GetAdornerLayer(map) == null || AdornerLayer.GetAdorner(map) != null))
+            map = null;
         if (embed && map == null && floating != null)
         {
             floating.Title = "MACE Globe — single visible map unavailable. Click the MACE ribbon and retry.";
@@ -168,7 +178,8 @@ internal sealed class GlobePresenter : IDisposable
                 {
                     if (!disposed && surface == embedded) Close();
                 }));
-                AdornerLayer.SetAdorner(map, surface);
+                layout = new GlobeLayout(map.MapControl ?? throw new InvalidOperationException("Missing map control"), surface, Split);
+                AdornerLayer.SetAdorner(map, layout);
                 UpdateOverlayVisibility(null, EventArgs.Empty);
                 overlayTimer.Start();
                 preferEmbedded = true;
@@ -225,8 +236,8 @@ internal sealed class GlobePresenter : IDisposable
 
     private void UpdateOverlayVisibility(object? sender, EventArgs args)
     {
-        if (modalHost == null || surface == null || mapRoot == null) return;
-        clip.Update(surface, mapRoot, Overlays());
+        if (modalHost == null || surface == null || layout == null || mapRoot == null) return;
+        clip.Update(layout, surface, mapRoot, Overlays());
     }
     private void Clear()
     {
@@ -241,8 +252,10 @@ internal sealed class GlobePresenter : IDisposable
         {
             target = null;
             map.DetachedFromVisualTree -= MapDetached;
-            if (old != null && AdornerLayer.GetAdorner(map) == old)
+            layout?.Dispose();
+            if (layout != null && AdornerLayer.GetAdorner(map) == layout)
                 AdornerLayer.SetAdorner(map, null);
+            layout = null;
         }
         var window = floating;
         floating = null;

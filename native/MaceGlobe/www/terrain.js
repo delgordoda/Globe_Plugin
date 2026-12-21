@@ -4,6 +4,8 @@ function terrainControl(C, scene, bridge) {
   const pending = new Map();
   const size = 17;
   let next = 0;
+  // Keep depth occlusion even when only the ellipsoid is available.
+  scene.globe.depthTestAgainstTerrain = true;
   let enabled = false;
   const flat = () => new Float32Array(size * size);
 
@@ -44,7 +46,6 @@ function terrainControl(C, scene, bridge) {
     enabled = on;
     for (const id of pending.keys()) finish(id, flat(), false);
     bridge.postMessage("clearTerrain");
-    scene.globe.depthTestAgainstTerrain = on;
     scene.terrainProvider = on
       ? new MaceTerrain({ width: size, height: size, callback: request })
       : new C.EllipsoidTerrainProvider();

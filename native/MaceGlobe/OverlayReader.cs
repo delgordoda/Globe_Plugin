@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using BSI.MapEngine.Controls.TiledMapControl;
 using BSI.MapEngine.Controls.TiledMapControl.Shapes;
 using BSI.SimulationLibrary.Formulas;
@@ -18,6 +19,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
     private const int MaxShapes = 4000, MaxPoints = 1500, MaxImages = 400, MaxImageSide = 256;
     private readonly ConditionalWeakTable<SKImage, string> keys = new();
     private readonly HashSet<string> sent = [];
+    // Extra frames have their own budget so they cannot displace static icons.
+    private const int MaxExtraFrames = 200;
+    private int extraFrames;
     private TiledMapControl? map;
     private long looked = -5000;
     private int nextKey;
@@ -31,15 +35,16 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         map = null;
         looked = -5000;
         last = null;
-        sent.Clear(); rasterKeys.Clear();
+        sent.Clear(); extraFrames = 0; rasterKeys.Clear();
     }
 
     // The page was reloaded and holds no images or shapes.
-    public void Restart() { Drag?.Clear(); last = null; sent.Clear(); rasterKeys.Clear(); }
+    public void Restart() { Drag?.Clear(); last = null; sent.Clear(); extraFrames = 0; rasterKeys.Clear(); }
 
-    private MapShapeStore? Store()
+    internal MapShapeStore? Store()
     {
         var now = Environment.TickCount64;
+        if (map != null && !map.IsAttachedToVisualTree()) { map = null; looked = -5000; }
         if (now - looked >= (map == null ? 2000 : 30000))
         {
             looked = now;
@@ -127,10 +132,11 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         if (fill is { Enabled: true } && fill.Color.Alpha > 0) w.WriteString("f", Css(fill.Color));
     }
 
-    private string? ImageKey(SKImage image, Utf8JsonWriter images, ref int added)
+    private string? ImageKey(SKImage image, Utf8JsonWriter images, ref int added, bool extra = false)
     {
         if (keys.TryGetValue(image, out var key) && sent.Contains(key)) return key;
-        if (added >= 24 || sent.Count >= MaxImages || image.Width is < 1 or > 1024 || image.Height is < 1 or > 1024) return null;
+        if (added >= 24 || (extra ? extraFrames >= MaxExtraFrames : sent.Count - extraFrames >= MaxImages) ||
+            image.Width is < 1 or > 1024 || image.Height is < 1 or > 1024) return null;
         key ??= "i" + (++nextKey);
         keys.AddOrUpdate(image, key);
         SKData? data;
@@ -145,12 +151,13 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         if (data == null) return null;
         using (data) images.WriteString(key, Convert.ToBase64String(data.AsSpan()));
         sent.Add(key);
+        if (extra) extraFrames++;
         added++;
         return key;
     }
 
     // Returns the message for the page, or null when nothing changed or the map is unavailable.
-    public string? Read(OverlayHeights heights)
+    public string? Read(OverlayHeights heights, bool three)
     {
         visibleRasters.Clear();
         if (Store() is not { } store) { rasterKeys.Clear(); return Unchanged("{\"overlay\":{\"s\":[]}}"); }
@@ -166,7 +173,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             var count = 0;
             foreach (var layer in store.Layers.OrderBy(l => l.ZOrder))
             {
-                if (!layer.IsVisible) continue;
+                if (!layer.IsVisible || (three && layer.Name == BeamReader.Layer)) continue;
                 foreach (var shape in layer.Shapes)
                 {
                     if (count >= MaxShapes) break;
@@ -195,10 +202,24 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
     private static readonly System.Reflection.FieldInfo? Frames = typeof(AnimatedSpriteMapShape)
         .GetField("_images", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
-    private static SKImage? FirstFrame(AnimatedSpriteMapShape sprite)
+    // Borrow the decoded images only for this read. Never load paths or dispose host images.
+    // A partially transmitted sequence stays on frame zero until all its keys are ready.
+    private string[]? Animation(SKImage[] frames, string first, Utf8JsonWriter images, ref int added)
     {
-        try { return (Frames?.GetValue(sprite) as IEnumerable<SKImage>)?.FirstOrDefault(); }
-        catch { return null; }
+        if (frames.Length < 2 || frames.Length > MaxExtraFrames + 1) return null;
+        var sequence = new string[frames.Length];
+        sequence[0] = first;
+        try
+        {
+            for (var i = 1; i < frames.Length; i++)
+            {
+                if (frames[i] == null || ImageKey(frames[i], images, ref added, extra: true) is not { } key)
+                    return null;
+                sequence[i] = key;
+            }
+            return sequence;
+        }
+        catch { return null; } // MACE replaced or released a frame during the read.
     }
 
     private string? Unchanged(string message)
@@ -267,9 +288,12 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             }
             case AnimatedSpriteMapShape sprite:
             {
-                // Animated symbols keep their frames private. Show the first frame as a still icon.
-                if (FirstFrame(sprite) is not { } picture || sprite.Width <= 0 || sprite.Height <= 0 ||
+                if (Frames?.GetValue(sprite) is not SKImage[] { Length: > 0 } frames ||
+                    frames[0] is not { } picture || sprite.Width <= 0 || sprite.Height <= 0 ||
                     ImageKey(picture, images, ref added) is not { } key) return false;
+                var period = sprite.FramePeriodSeconds;
+                var sequence = sprite.IsPowered && sprite.IsAnimating && double.IsFinite(period) && period > 0
+                    ? Animation(frames, key, images, ref added) : null;
                 w.WriteStartObject();
                 w.WriteString("t", "i");
                 Drag?.Describe(w, shape);
@@ -277,6 +301,13 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 Position(w, sprite.Location, heights, ground);
                 if ((heights.PlatformForTag(shape.Tag) ?? heights.PlatformId(sprite.Location.Latitude, sprite.Location.Longitude)) is { } id) w.WriteString("platform", id);
                 w.WriteString("k", key);
+                if (sequence != null)
+                {
+                    w.WriteNumber("period", period);
+                    w.WriteStartArray("frames");
+                    foreach (var frame in sequence) w.WriteStringValue(frame);
+                    w.WriteEndArray();
+                }
                 w.WriteNumber("w", Math.Min(sprite.Width, 512));
                 w.WriteNumber("h", Math.Min(sprite.Height, 512));
                 if (sprite.Rotation != 0) w.WriteNumber("r", sprite.Rotation);
@@ -295,7 +326,8 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 w.WriteString("s", value.Length > 400 ? value[..400] : value);
                 w.WriteNumber("z", Math.Clamp(style.FontSize, 6f, 72f));
                 w.WriteString("c", Css(style.Color));
-                if ((int)style.FontWeight >= 600) w.WriteBoolean("bold", true);
+                if ((int)style.FontWeight >= 600 && heights.PlatformForTag(shape.Tag) == null &&
+                    heights.PlatformId(at.Latitude, at.Longitude) == null) w.WriteBoolean("bold", true);
                 if (style.OutlineColor is { Alpha: > 0 } outline)
                 {
                     w.WriteString("oc", Css(outline));
