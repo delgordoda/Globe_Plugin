@@ -54,10 +54,12 @@ function navigationControl(C, scene, fit) {
     const control = scene.screenSpaceCameraController;
     const E = C.CameraEventType;
     control.rotateEventTypes = rotating ? [E.MIDDLE_DRAG] : [E.LEFT_DRAG];
-    control.tiltEventTypes = rotating
-      ? [E.LEFT_DRAG, E.PINCH]
-      : [E.MIDDLE_DRAG, E.PINCH, {eventType: E.LEFT_DRAG, modifier: C.KeyboardEventModifier.CTRL},
-         {eventType: E.RIGHT_DRAG, modifier: C.KeyboardEventModifier.CTRL}];
+    // Reserve Ctrl+left for MACE platform and waypoint moves in both camera modes.
+    control.tiltEventTypes = [
+      rotating ? E.LEFT_DRAG : E.MIDDLE_DRAG, E.PINCH,
+      {eventType: E.RIGHT_DRAG, modifier: C.KeyboardEventModifier.SHIFT},
+      {eventType: E.RIGHT_DRAG, modifier: C.KeyboardEventModifier.CTRL}
+    ];
     drag.setAttribute("aria-pressed", String(rotating));
   }
 

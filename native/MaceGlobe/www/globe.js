@@ -34,6 +34,7 @@ function start(C) {
     dot.setImage(sidc, () => symbol.asCanvas());
   }
   const labels = scene.primitives.add(new C.LabelCollection());
+  keepSymbolsVisible(C, scene, points, labels);
   // The built-in symbols step aside while the MACE map's own overlays are shown.
   const overlays = overlayControl(C, scene, on => { points.show = labels.show = !on; });
   const current = new Map();
@@ -93,8 +94,8 @@ function start(C) {
         let item = current.get(id);
         if (!item) {
           item = {
-            dot: points.add({position, id}),
-            label: labels.add({position, id, font: "14px sans-serif", showBackground: true,
+            dot: points.add({position, id, disableDepthTestDistance: Number.POSITIVE_INFINITY}),
+            label: labels.add({position, id, disableDepthTestDistance: Number.POSITIVE_INFINITY, font: "bold 14px sans-serif", showBackground: true,
               pixelOffset: new C.Cartesian2(24, 0),
               distanceDisplayCondition: new C.DistanceDisplayCondition(0, 1800000)}),
           };

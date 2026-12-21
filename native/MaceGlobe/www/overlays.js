@@ -1,16 +1,37 @@
 "use strict";
 
+// Render annotation pixels above terrain without drawing through the planet.
+function keepSymbolsVisible(C, scene, ...collections) {
+  const horizon = new C.EllipsoidalOccluder(scene.globe.ellipsoid);
+  const surface = new C.Cartesian3();
+  scene.preUpdate.addEventListener(() => {
+    const globe = scene.mode === C.SceneMode.SCENE3D;
+    if (globe) horizon.cameraPosition = scene.camera.positionWC;
+    for (const collection of collections) {
+      if (!collection.show) continue;
+      for (let i = 0; i < collection.length; i++) {
+        const symbol = collection.get(i);
+        // A negative ellipsoid height can still be on the visible terrain.
+        symbol.show = !globe || horizon.isPointVisible(symbol.position) ||
+          horizon.isPointVisible(scene.globe.ellipsoid.scaleToGeodeticSurface(symbol.position, surface));
+      }
+    }
+  });
+}
+
 // Draws the overlays the host reads from the MACE 2D map: icons, text, lines,
 // polygons and circles, with MACE's own sizes, colors and layer visibility.
 function overlayControl(C, scene, changed) {
   const billboards = scene.primitives.add(new C.BillboardCollection({scene}));
   const labels = scene.primitives.add(new C.LabelCollection({scene}));
+  keepSymbolsVisible(C, scene, billboards, labels);
   const lines = scene.primitives.add(new C.PolylineCollection());
   const fills = scene.primitives.add(new C.PrimitiveCollection());
   const images = new Map();
   const items = new Map();
   const colors = new Map();
   let active = false;
+  let moves = [];
 
   function color(css, fallback) {
     if (typeof css !== "string" || !/^#[0-9a-f]{8}$/.test(css)) return fallback;
@@ -109,9 +130,11 @@ function overlayControl(C, scene, changed) {
     i(s, item) {
       const url = images.get(s.k);
       if (!url || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
-      const b = item.billboard ??= billboards.add({disableDepthTestDistance: 0});
+      const b = item.billboard ??= billboards.add({disableDepthTestDistance: Number.POSITIVE_INFINITY});
       place(b, s.p);
       b.id = s.platform;
+      item.move = s.move;
+      item.url = url;
       if (item.key !== s.k) { b.setImage(s.k, url); item.key = s.k; }
       b.width = C.Math.clamp(Number(s.w) || 24, 2, 512);
       b.height = C.Math.clamp(Number(s.h) || 24, 2, 512);
@@ -124,14 +147,29 @@ function overlayControl(C, scene, changed) {
     },
     t(s, item) {
       if (typeof s.s !== "string" || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
-      const l = item.label ??= labels.add({disableDepthTestDistance: 0});
+      const l = item.label ??= labels.add({disableDepthTestDistance: Number.POSITIVE_INFINITY});
       place(l, s.p);
-      l.text = s.s;
-      l.font = (s.bold ? "bold " : "") + C.Math.clamp(Number(s.z) || 12, 6, 72) + "px sans-serif";
-      l.fillColor = color(s.c, C.Color.WHITE);
-      const outline = color(s.oc);
+      // Cesium groups CRLF as one glyph but indexes line breaks by UTF-16 offset.
+      l.text = s.s.replace(/\r\n?/g, "\n");
+      const readout = Boolean(s.b);
+      const size = C.Math.clamp(Number(s.z) || 12, 6, 72);
+      const weight = s.bold || readout ? "700 " : "";
+      l.font = weight + size + (readout ? 'px "Segoe UI", sans-serif' : "px sans-serif");
+      const ink = color(s.c, C.Color.WHITE);
+      // Brighten the glyph edges too. Saturated lime already peaks at 1.0.
+      const bright = readout && ink.alpha > 0;
+      const peak = Math.max(ink.red, ink.green, ink.blue);
+      const gain = bright && peak > 0 ? Math.min(1.5, 1 / peak) : 1;
+      l.fillColor = bright
+        ? new C.Color(ink.red * gain, ink.green * gain, ink.blue * gain, 1)
+        : ink;
+      l.backgroundPadding = readout ? new C.Cartesian2(1, 1) : new C.Cartesian2(7, 5);
+      const outline = bright ? l.fillColor : color(s.oc);
       l.style = outline ? C.LabelStyle.FILL_AND_OUTLINE : C.LabelStyle.FILL;
-      if (outline) { l.outlineColor = outline; l.outlineWidth = Number(s.ow) || 1; }
+      if (outline) {
+        l.outlineColor = outline;
+        l.outlineWidth = bright ? 1 : Number(s.ow) || 1;
+      }
       const back = color(s.b);
       l.showBackground = Boolean(back);
       if (back) l.backgroundColor = back;
@@ -230,6 +268,38 @@ function overlayControl(C, scene, changed) {
   return {
     // True while MACE overlays are on the globe, so the built-in markers can step aside.
     get active() { return active; },
+    moveTarget(pick, point) {
+      const direct = pick?.primitive;
+      for (const item of items.values()) {
+        if (direct && item.move && item.billboard === direct && !moves.some(m => m.token === item.move))
+          return {token:item.move, url:item.url, w:direct.width, h:direct.height};
+      }
+      // Hit-test the native platform rectangles, including their transparent centers.
+      const horizon = scene.mode === C.SceneMode.SCENE3D
+        ? new C.EllipsoidalOccluder(scene.globe.ellipsoid, scene.camera.positionWC) : null;
+      let best, distance = Infinity;
+      for (const m of moves) {
+        const pos = C.Cartesian3.fromDegrees(m.lon, m.lat, m.height ?? 0);
+        if (horizon && !horizon.isPointVisible(pos)) continue;
+        const p = C.SceneTransforms.worldToWindowCoordinates(scene, pos);
+        if (!p || Math.abs(point.x-p.x) > m.w/2 || Math.abs(point.y-p.y) > m.h/2) continue;
+        const delta = C.Cartesian2.distance(point,p);
+        if (delta < distance) { best = m; distance = delta; }
+      }
+      if (!best) return;
+      const target = {token:best.token, platform:true, w:best.w, h:best.h,
+        origin:C.Cartographic.fromDegrees(best.lon,best.lat,best.height ?? 0)};
+      for (const item of items.values()) {
+        if (!item.billboard || item.move || !item.url) continue;
+        if (item.billboard === direct || (best.id && item.billboard.id === best.id)) {
+          target.url = item.url;
+          target.w = item.billboard.width;
+          target.h = item.billboard.height;
+          if (item.billboard === direct) break;
+        }
+      }
+      return target;
+    },
     platformIcons() {
       const icons = new Map();
       for (const {billboard} of items.values())
@@ -237,6 +307,7 @@ function overlayControl(C, scene, changed) {
       return icons;
     },
     receive(data) {
+      moves = Array.isArray(data.moves) ? data.moves : [];
       if (data.images && typeof data.images === "object") {
         for (const [key, value] of Object.entries(data.images)) {
           if ((key.startsWith("r") || images.size < 600) && /^[ir]\d+$/.test(key) && typeof value === "string" && /^[A-Za-z0-9+/=]+$/.test(value))

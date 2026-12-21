@@ -53,6 +53,7 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     internal void BindCursor(TopLevel root, Action originalMap)
     {
         cursor.Bind(root);
+        overlays.Drag = new GlobeDrag(root);
         placement = new(root, view, PlacementPage, () => host.Mission, text => host.DisplayNotification("MACE Globe", text));
         menu = new GlobeMenu(host, options, Act, originalMap, ArmCatalog, viewer);
     }
@@ -130,6 +131,17 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     {
         if (closed || e.Source != Page || core?.Source != Page) return;
         var message = e.WebMessageAsJson;
+        if (message.Length < 160 && message.StartsWith("{\"move\":", StringComparison.Ordinal))
+        {
+            try
+            {
+                if (PlacementPage() != null && options.Overlays && placement is { IsPlacing: false } &&
+                    viewer() is { } map && overlays.Drag is { } drag && !drag.Drop(map, message))
+                    host.DisplayNotification("MACE Globe", "Move cancelled. Check the current map tool and target.");
+            }
+            catch { Problem("Could not confirm the move. Check the map before retrying."); }
+            return;
+        }
         if (message.Length < 160 && message.StartsWith("{\"placement\":", StringComparison.Ordinal))
         {
             placement?.Click(message);
@@ -246,6 +258,6 @@ internal sealed class GlobeSurface : UserControl, IDisposable
             }
             Problem(imagery.Problem);
         }
-        catch { menu?.Dispose(); Problem("Mission unavailable. Retrying..."); }
+        catch { overlays.Drag?.Clear(); menu?.Dispose(); Problem("Mission unavailable. Retrying..."); }
     }
 }

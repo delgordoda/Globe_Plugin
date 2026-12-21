@@ -36,6 +36,19 @@ public sealed class MaceGlobePlugIn : IMACEPlugIn
         return added;
     }
 
+    // The host draws a button that has an icon without a caption, so this text is the tooltip only.
+    private const string ButtonText = "Globe Plugin";
+    private static readonly MaceButtonIcon? Icon = LoadIcon();
+
+    private static MaceButtonIcon? LoadIcon()
+    {
+        using var source = typeof(MaceGlobePlugIn).Assembly.GetManifestResourceStream("MaceGlobe.RibbonIcon.svg");
+        if (source is null) return null;
+        using var bytes = new MemoryStream();
+        source.CopyTo(bytes);
+        return MaceButtonIcon.FromSvgBytes(bytes.ToArray());
+    }
+
     // The ribbon button opens or closes the globe. Its dropdown holds every view setting.
     private bool Register(IMACEPlugInHostAvalonia ui, GlobePresenter globe)
     {
@@ -45,8 +58,7 @@ public sealed class MaceGlobePlugIn : IMACEPlugIn
             Name = "MaceGlobe." + name, Text = text, Description = description, Checked = check, Enabled = enabled,
             Callback = () => Dispatcher.UIThread.Post(() => { if (presenter == globe) action(); })
         };
-        return ui.AddOrUpdateButtons(this, "View", Name, "View current mission on an offline globe",
-            (SkiaSharp.SKBitmap?)null!, Show,
+        return ui.AddOrUpdateButtons(this, "View", ButtonText, ButtonText, Icon!, Show,
             Item("Open", "Show globe", "Open or close the MACE Globe view", globe.Toggle, globe.IsOpen),
             Item("Primary", "Attach to MACE", "Show the globe in place of the MACE map instead of in its own window",
                 () => globe.SetPrimary(!globe.Primary), globe.Primary),

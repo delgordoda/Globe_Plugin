@@ -14,6 +14,7 @@ namespace MaceGlobe;
 // Read-only. The snapshot lives only until it is handed to the page.
 internal sealed class OverlayReader(Func<TiledMapControl?> find)
 {
+    internal GlobeDrag? Drag { get; set; }
     private const int MaxShapes = 4000, MaxPoints = 1500, MaxImages = 400, MaxImageSide = 256;
     private readonly ConditionalWeakTable<SKImage, string> keys = new();
     private readonly HashSet<string> sent = [];
@@ -26,6 +27,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
 
     public void Clear()
     {
+        Drag?.Clear();
         map = null;
         looked = -5000;
         last = null;
@@ -33,7 +35,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
     }
 
     // The page was reloaded and holds no images or shapes.
-    public void Restart() { last = null; sent.Clear(); rasterKeys.Clear(); }
+    public void Restart() { Drag?.Clear(); last = null; sent.Clear(); rasterKeys.Clear(); }
 
     private MapShapeStore? Store()
     {
@@ -154,6 +156,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         if (Store() is not { } store) { rasterKeys.Clear(); return Unchanged("{\"overlay\":{\"s\":[]}}"); }
         using var shapesBuffer = new MemoryStream();
         using var imagesBuffer = new MemoryStream();
+        var moves = new List<GlobeDrag.Chip>();
         var added = 0;
         using (var w = new Utf8JsonWriter(shapesBuffer))
         using (var images = new Utf8JsonWriter(imagesBuffer))
@@ -169,7 +172,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                     if (count >= MaxShapes) break;
                     try
                     {
-                        if (!shape.IsVisible || shape.IsViewportAnchored || !shape.HasSaneGeometry) continue;
+                        if (!shape.IsVisible) continue;
+                        Drag?.CollectChip(shape, heights, moves);
+                        if (shape.IsViewportAnchored || !shape.HasSaneGeometry) continue;
                         if (Write(w, images, shape, layer.Name, heights, ref added)) count++;
                     }
                     catch { /* Skip a shape that changes or is disposed mid-read. */ }
@@ -180,9 +185,10 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         }
         rasterKeys.IntersectWith(visibleRasters);
         var shapes = Encoding.UTF8.GetString(shapesBuffer.GetBuffer(), 0, (int)shapesBuffer.Length);
+        var dragTargets = JsonSerializer.Serialize(moves);
         var message = added == 0
-            ? $"{{\"overlay\":{{\"s\":{shapes}}}}}"
-            : $"{{\"overlay\":{{\"images\":{Encoding.UTF8.GetString(imagesBuffer.GetBuffer(), 0, (int)imagesBuffer.Length)},\"s\":{shapes}}}}}";
+            ? $"{{\"overlay\":{{\"moves\":{dragTargets},\"s\":{shapes}}}}}"
+            : $"{{\"overlay\":{{\"images\":{Encoding.UTF8.GetString(imagesBuffer.GetBuffer(), 0, (int)imagesBuffer.Length)},\"moves\":{dragTargets},\"s\":{shapes}}}}}";
         return added > 0 ? (last = message) : Unchanged(message);
     }
 
@@ -245,9 +251,10 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 var offset = image.PixelOffset;
                 w.WriteStartObject();
                 w.WriteString("t", "i");
+                Drag?.Describe(w, shape);
                 w.WriteString("id", shape.Id);
                 Position(w, at, heights, ground);
-                if (heights.PlatformId(at.Latitude, at.Longitude) is { } id) w.WriteString("platform", id);
+                if ((heights.PlatformForTag(shape.Tag) ?? heights.PlatformId(at.Latitude, at.Longitude)) is { } id) w.WriteString("platform", id);
                 w.WriteString("k", key);
                 w.WriteNumber("w", Math.Min(image.Width, 512));
                 w.WriteNumber("h", Math.Min(image.Height, 512));
@@ -265,9 +272,10 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                     ImageKey(picture, images, ref added) is not { } key) return false;
                 w.WriteStartObject();
                 w.WriteString("t", "i");
+                Drag?.Describe(w, shape);
                 w.WriteString("id", shape.Id);
                 Position(w, sprite.Location, heights, ground);
-                if (heights.PlatformId(sprite.Location.Latitude, sprite.Location.Longitude) is { } id) w.WriteString("platform", id);
+                if ((heights.PlatformForTag(shape.Tag) ?? heights.PlatformId(sprite.Location.Latitude, sprite.Location.Longitude)) is { } id) w.WriteString("platform", id);
                 w.WriteString("k", key);
                 w.WriteNumber("w", Math.Min(sprite.Width, 512));
                 w.WriteNumber("h", Math.Min(sprite.Height, 512));

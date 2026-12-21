@@ -139,6 +139,8 @@ internal sealed class BuilderPlacement : IDisposable
         catch { return false; }
     }
 
+    internal bool IsPlacing => pending != null || Active() != null;
+
     public void Refresh()
     {
         try

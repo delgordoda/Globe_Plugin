@@ -34,6 +34,8 @@ internal sealed class OverlayHeights(IMission mission)
         catch { return false; }
     }
 
+    private readonly Dictionary<object, string> entityIds = new(ReferenceEqualityComparer.Instance);
+    public string? PlatformForTag(object? tag) => tag == null ? null : entityIds.GetValueOrDefault(tag);
     public string? PlatformId(double lat, double lon) => platformIds.GetValueOrDefault(MissionReader.Key(lat, lon));
 
     public static double? ToEllipsoid(double lat, double lon, double msl)
@@ -118,6 +120,7 @@ internal sealed class OverlayHeights(IMission mission)
         catch { /* Some entities do not expose a flight controller. */ }
         var ownerKey = MissionReader.Key(lat, lon);
         if (!ringOwners.TryAdd(ownerKey, entity)) ringOwners[ownerKey] = null;
+        entityIds[entity] = id;
         platformIds.TryAdd(ownerKey, id);
         if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
         try
