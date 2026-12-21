@@ -142,12 +142,12 @@ internal sealed class GlobeSurface : UserControl, IDisposable
         }
         if (message.Length < 256 && message.StartsWith("{\"contextMenu\":", StringComparison.Ordinal))
         {
-            if (timer.IsEnabled) menu?.Open(message);
+            if (timer.IsEnabled && placement?.CancelPlacement() != true) menu?.Open(message);
             return;
         }
         if (message == "\"contextMenu\"")
         {
-            if (timer.IsEnabled) menu?.Open();
+            if (timer.IsEnabled && placement?.CancelPlacement() != true) menu?.Open();
             return;
         }
         if (message.StartsWith("{"))

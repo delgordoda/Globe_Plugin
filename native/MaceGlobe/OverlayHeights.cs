@@ -10,6 +10,30 @@ internal sealed class OverlayHeights(IMission mission)
     private readonly Dictionary<(long, long), double> waypoints = new();
     private readonly Dictionary<(long, long), double?> ground = new();
     private readonly Dictionary<(long, long), string> platformIds = new();
+    private readonly Dictionary<(long, long), IPhysicalEntity?> ringOwners = new();
+
+    // MACE emits all range circles with the same name. Only force dots for
+    // unambiguous gun ranges, including platforms carrying both guns and missiles.
+    public bool IsGunRing(double lat, double lon, double radius)
+    {
+        if (!ringOwners.TryGetValue(MissionReader.Key(lat, lon), out var owner) || owner == null) return false;
+        try
+        {
+            bool gun = false;
+            foreach (var weapon in owner.Weapons)
+            {
+                var range = weapon.MaximumEngagementRange_m;
+                if (!(range > 0 && Math.Abs(range - radius) <= Math.Max(1, radius * .001))) continue;
+                // Installed MACE 2026 kernel category helper is outside IWeaponModel.
+                var category = weapon.GetType().GetMethod("IsEquipmentCategoryGun", Type.EmptyTypes);
+                if (category?.Invoke(weapon, null) is not true) return false;
+                gun = true;
+            }
+            return gun;
+        }
+        catch { return false; }
+    }
+
     public string? PlatformId(double lat, double lon) => platformIds.GetValueOrDefault(MissionReader.Key(lat, lon));
 
     public static double? ToEllipsoid(double lat, double lon, double msl)
@@ -92,7 +116,9 @@ internal sealed class OverlayHeights(IMission mission)
                     controller.LoiterRadius_m, entity.AltitudeMSL_m));
         }
         catch { /* Some entities do not expose a flight controller. */ }
-        platformIds.TryAdd(MissionReader.Key(lat, lon), id);
+        var ownerKey = MissionReader.Key(lat, lon);
+        if (!ringOwners.TryAdd(ownerKey, entity)) ringOwners[ownerKey] = null;
+        platformIds.TryAdd(ownerKey, id);
         if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
         try
         {

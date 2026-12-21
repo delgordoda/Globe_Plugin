@@ -27,6 +27,7 @@ internal sealed class BuilderPlacement : IDisposable
     private int toolRevision;
     private readonly Func<BSI.MACE.IMission> mission;
     private bool disposed;
+    private readonly IDisposable outsidePress;
     private readonly CatalogDropWindow dropWindow;
     private readonly Action<string> notify;
     private string? pending;
@@ -41,16 +42,25 @@ internal sealed class BuilderPlacement : IDisposable
         this.mission = mission;
         this.notify = notify;
         dropWindow = new(root, surface, Drag);
-        root.AddHandler(InputElement.PointerPressedEvent, CatalogPress, RoutingStrategies.Tunnel, true);
+        outsidePress = InputElement.PointerPressedEvent.AddClassHandler<TopLevel>(
+            OnHostPress, RoutingStrategies.Tunnel, handledEventsToo: true);
         format = root.GetType().Assembly.GetType("RW_ACE.Windows.Main.EntityCatalog.MaceEntityDragFormats")?
             .GetField("Entity", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(null) as DataFormat<string>;
         DragDrop.SetAllowDrop(surface, true);
-        root.AddHandler(DragDrop.DragOverEvent, Drag, RoutingStrategies.Tunnel, true);
-        root.AddHandler(DragDrop.DropEvent, Drag, RoutingStrategies.Tunnel, true);
+        // Avalonia drag events are bubble-only. Observe the catalog drag on the root,
+        // but accept a drop only on our own surfaces, never after MACE handled it.
+        root.AddHandler(DragDrop.DragOverEvent, ObserveCatalogDrag, RoutingStrategies.Bubble, true);
+        surface.AddHandler(DragDrop.DragOverEvent, Drag, RoutingStrategies.Bubble, false);
+        surface.AddHandler(DragDrop.DropEvent, Drag, RoutingStrategies.Bubble, false);
     }
 
-    private void CatalogPress(object? sender, PointerPressedEventArgs e)
+    private void OnHostPress(TopLevel sender, PointerPressedEventArgs e)
     {
+        if (disposed || sender == root && e.Source is Visual hit &&
+            (hit == surface || hit.GetVisualAncestors().Contains(surface))) return;
+        // Let the original press continue to the ribbon, settings or popup.
+        CancelPlacement();
+        if (sender != root) return;
         if (e.Source is not Visual source || !e.GetCurrentPoint(root).Properties.IsLeftButtonPressed) return;
         if (source.GetVisualAncestors().Prepend(source).Any(v =>
             v.GetType().Name.Contains("EntitySelector") || v.GetType().Name.Contains("EntityCatalog")))
@@ -110,6 +120,25 @@ internal sealed class BuilderPlacement : IDisposable
         return controller?.ActiveGizmo as ShapePlacementGizmo;
     }
 
+    public bool CancelPlacement()
+    {
+        try
+        {
+            var current = Active();
+            if (current == null && pending == null && armed == null) return false;
+            pending = null;
+            pendingMission = null;
+            if (current != null &&
+                root.GetType().GetMethod("ThisController", Members)?.Invoke(root, null) is MapInteractionController controller &&
+                controller.ActiveGizmo == current)
+                controller.CancelActiveGizmo();
+            armed = null;
+            SetCursor(false);
+            return true;
+        }
+        catch { return false; }
+    }
+
     public void Refresh()
     {
         try
@@ -139,9 +168,14 @@ internal sealed class BuilderPlacement : IDisposable
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.GetProperty("toolRevision").GetInt32() != toolRevision) return;
             var point = doc.RootElement.GetProperty("placement");
+            if (point.ValueKind == JsonValueKind.Null)
+            {
+                CancelPlacement();
+                return;
+            }
             if (pending is { } item)
             {
-                if (point.ValueKind != JsonValueKind.Null && Location(point) is not Geographic) return;
+                if (Location(point) is not Geographic) return;
                 var valid = ReferenceEquals(mission(), pendingMission) && item == CatalogItem();
                 pending = null;
                 pendingMission = null;
@@ -150,13 +184,6 @@ internal sealed class BuilderPlacement : IDisposable
                 return;
             }
             if (armed == null) return;
-            if (point.ValueKind == JsonValueKind.Null)
-            {
-                if (root.GetType().GetMethod("ThisController", Members)?.Invoke(root, null) is MapInteractionController controller &&
-                    controller.ActiveGizmo == armed) controller.CancelActiveGizmo();
-                Refresh();
-                return;
-            }
             if (Location(point) is not Geographic geo) return;
             armed.OnMapClick(new MapClickEventArgs { Geographic = geo, ViewPoint = map.GeographicToView(geo, true), ClickCount = 1 });
             Refresh();
@@ -172,12 +199,17 @@ internal sealed class BuilderPlacement : IDisposable
         return Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180 ? new Geographic(lat, lon, 0) : null;
     }
 
+    private void ObserveCatalogDrag(object? sender, DragEventArgs e)
+    {
+        if (!disposed && format != null && e.DataTransfer.Contains(format) && page() != null)
+            dropWindow.Show();
+    }
+
     private async void Drag(object? sender, DragEventArgs e)
     {
         try
         {
             if (disposed || format == null || !e.DataTransfer.Contains(format) || page() is not { } core || Map is not { } map) return;
-            if (sender == root && e.RoutedEvent == DragDrop.DragOverEvent) dropWindow.Show();
             var p = dropWindow.Position(e, sender);
             var size = surface.Bounds.Size;
             if (!(p.X >= 0 && p.Y >= 0 && p.X < size.Width && p.Y < size.Height)) return;
@@ -185,7 +217,11 @@ internal sealed class BuilderPlacement : IDisposable
             e.DragEffects = DragDropEffects.Copy;
             if (e.RoutedEvent != DragDrop.DropEvent) return;
             var payload = e.DataTransfer.TryGetValue(format);
-            if (string.IsNullOrEmpty(payload)) return;
+            if (string.IsNullOrEmpty(payload))
+            {
+                notify("MACE supplied no catalog entry for this drop.");
+                return;
+            }
             var modifiers = e.KeyModifiers;
             var originalMission = mission();
             var originalTool = Active();
@@ -229,9 +265,10 @@ internal sealed class BuilderPlacement : IDisposable
         pending = null;
         pendingMission = null;
         dropWindow.Dispose();
-        root.RemoveHandler(InputElement.PointerPressedEvent, CatalogPress);
+        outsidePress.Dispose();
         armed = null;
-        root.RemoveHandler(DragDrop.DragOverEvent, Drag);
-        root.RemoveHandler(DragDrop.DropEvent, Drag);
+        root.RemoveHandler(DragDrop.DragOverEvent, ObserveCatalogDrag);
+        surface.RemoveHandler(DragDrop.DragOverEvent, Drag);
+        surface.RemoveHandler(DragDrop.DropEvent, Drag);
     }
 }

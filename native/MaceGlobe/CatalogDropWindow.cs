@@ -32,8 +32,8 @@ internal sealed class CatalogDropWindow(TopLevel root, Control view, EventHandle
             Background = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0))
         };
         DragDrop.SetAllowDrop(target, true);
-        target.AddHandler(DragDrop.DragOverEvent, drag, RoutingStrategies.Tunnel, true);
-        target.AddHandler(DragDrop.DropEvent, drag, RoutingStrategies.Tunnel, true);
+        target.AddHandler(DragDrop.DragOverEvent, drag, RoutingStrategies.Bubble, false);
+        target.AddHandler(DragDrop.DropEvent, drag, RoutingStrategies.Bubble, false);
         window = target;
         releasedTicks = 0;
         release.Tick += CheckRelease;

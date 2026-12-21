@@ -171,7 +171,11 @@ function overlayControl(C, scene, changed) {
       if (item.line) { lines.remove(item.line); item.line = undefined; }
       return false;
     }
-    const material = s.d
+    // Never substitute an ellipsoid-height line for a terrain ring.
+    if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
+    const material = s.gun
+      ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
+      : s.d
       ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12})
       : C.Material.fromType("Color", {color: stroke});
     const width = C.Math.clamp(Number(s.w) || 1, 1, 20);
@@ -179,7 +183,7 @@ function overlayControl(C, scene, changed) {
       if (item.line) { lines.remove(item.line); item.line = undefined; }
       item.groundLine = fills.add(new C.GroundPolylinePrimitive({
         geometryInstances: new C.GeometryInstance({
-          geometry: new C.GroundPolylineGeometry({positions, width}),
+          geometry: new C.GroundPolylineGeometry({positions, width, granularity: s.rangeRing ? 250 : undefined}),
         }),
         appearance: new C.PolylineMaterialAppearance({material}),
         classificationType: C.ClassificationType.TERRAIN,

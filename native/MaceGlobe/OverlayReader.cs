@@ -361,14 +361,21 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 w.WriteStartArray("p");
                 w.WriteNumberValue(center.Latitude);
                 w.WriteNumberValue(center.Longitude);
-                var orbit = heights.Orbit(center.Latitude, center.Longitude, circle.Radius);
+                var rangeRing = layerName == "range-rings" || circle.Name == "range-rings";
+                var orbit = rangeRing ? null : heights.Orbit(center.Latitude, center.Longitude, circle.Radius);
                 var z = orbit.HasValue ? OverlayHeights.ToEllipsoid(center.Latitude, center.Longitude, orbit.Value)
                     : heights.Match(center.Latitude, center.Longitude) ?? ExplicitHeight(center)
                         ?? DrawingHeight(circle, center, heights);
-                if (!ground && z.HasValue) w.WriteNumberValue(z.Value);
+                if (!rangeRing && !ground && z.HasValue) w.WriteNumberValue(z.Value);
                 w.WriteEndArray();
                 w.WriteNumber("m", circle.Radius);
-                Stroke(w, circle.StrokeStyle, orbit.HasValue || namedOrbit || heights.IsWaypoint(center.Latitude, center.Longitude));
+                Stroke(w, circle.StrokeStyle, rangeRing || orbit.HasValue || namedOrbit || heights.IsWaypoint(center.Latitude, center.Longitude));
+                if (rangeRing)
+                {
+                    w.WriteBoolean("rangeRing", true);
+                    if (heights.IsGunRing(center.Latitude, center.Longitude, circle.Radius))
+                        w.WriteBoolean("gun", true);
+                }
                 Fill(w, circle.FillStyle);
                 w.WriteEndObject();
                 return true;

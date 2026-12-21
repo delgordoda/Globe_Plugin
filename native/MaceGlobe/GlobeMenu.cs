@@ -6,6 +6,7 @@ namespace MaceGlobe;
 internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Action<string> camera, Action originalMap, Action armCatalog, Func<BSI.MapEngine.Controls.TiledMapControl.TiledMapControl?> viewer) : IDisposable
 {
     private IMapMenuSession? session;
+    private NativeMenu? activeTree;
     private Action<string>? onPick;
 
     private static MapMenuItem Leaf(string id, string label, bool? check = null) =>
@@ -21,30 +22,32 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
             var map = viewer();
             var selected = MapSelection.Current(mission);
             var count = selected.Count;
-            var callbacks = new NativeMenu();
+            var callbacks = activeTree = new NativeMenu();
             var native = callbacks.Read(map, selected, request);
             if (native.Count > 0) native.Add(MapMenuItem.Separator());
             session = host.MapMenu.Show(new MapMenuRequest
             {
                 Owner = this, Id = "MaceGlobe.View", WindowId = "mainwindow",
                 Items = [
-                    Leaf("addCatalog", "Add selected platform"),
                     .. native,
-                    .. (count == 0 ? Array.Empty<MapMenuItem>() : new[] {
-                        new MapMenuItem { Id = "selection", Label = $"Selected platforms ({count})", Children = [
-                            Leaf("focusSelection", "Zoom to selection"), Leaf("clearSelection", "Clear selection")
-                        ] }
-                    }),
-                    new MapMenuItem { Id = "view", Label = "View", Children = [
-                        Leaf("3d", "3D view", options.Three), Leaf("2d", "2D view", !options.Three),
-                        Leaf("fit", "Fit mission"), Leaf("home", "World view")
-                    ] },
-                    new MapMenuItem { Id = "layers", Label = "Map layers", Children = [
-                        Leaf("map", "MACE map", options.Map), Leaf("terrain", "MACE terrain", options.Terrain),
-                        Leaf("overlays", "MACE overlays", options.Overlays)
-                    ] },
-                    Leaf("controls", "Camera controls", options.Pad),
-                    Leaf("original", "Return to MACE map")
+                    new MapMenuItem { Id = "globe", Label = "MACE Globe", Children = [
+                        Leaf("addCatalog", "Add selected platform"),
+                        .. (count == 0 ? Array.Empty<MapMenuItem>() : new[] {
+                            new MapMenuItem { Id = "selection", Label = $"Selected platforms ({count})", Children = [
+                                Leaf("focusSelection", "Zoom to selection"), Leaf("clearSelection", "Clear selection")
+                            ] }
+                        }),
+                        new MapMenuItem { Id = "view", Label = "View", Children = [
+                            Leaf("3d", "3D view", options.Three), Leaf("2d", "2D view", !options.Three),
+                            Leaf("fit", "Fit mission"), Leaf("home", "World view")
+                        ] },
+                        new MapMenuItem { Id = "layers", Label = "Map layers", Children = [
+                            Leaf("map", "MACE map", options.Map), Leaf("terrain", "MACE terrain", options.Terrain),
+                            Leaf("overlays", "MACE overlays", options.Overlays)
+                        ] },
+                        Leaf("controls", "Camera controls", options.Pad),
+                        Leaf("original", "Return to MACE map")
+                    ] }
                 ]
             });
             var opened = session;
@@ -92,11 +95,14 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
     {
         var old = session;
         session = null;
-        if (old == null) return;
+        var tree = activeTree;
+        activeTree = null;
+        if (old == null) { tree?.Dispose(); return; }
         old.ItemInvoked -= onPick;
         old.Closed -= Dispose;
         onPick = null;
         try { old.Dispose(); }
         catch { /* Host window already closed. */ }
+        finally { tree?.Dispose(); }
     }
 }

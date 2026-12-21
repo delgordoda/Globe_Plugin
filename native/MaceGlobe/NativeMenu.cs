@@ -1,4 +1,5 @@
 using System.Collections;
+using SkiaSharp;
 using System.Reflection;
 using System.Text.Json;
 using BSI.MACE;
@@ -10,9 +11,51 @@ using BSI.SimulationLibrary.Formulas;
 namespace MaceGlobe;
 
 // Version-specific MACE 2026 adapter. Callbacks stay on the host for one menu session.
-internal sealed class NativeMenu
+internal sealed class NativeMenu : IDisposable
 {
     private readonly Dictionary<string, Action> actions = new();
+
+    // MACE owns the source images. Retain only our converted copies until Closed.
+    private readonly Dictionary<object, SKBitmap> icons = new();
+
+    private SKBitmap? Icon(object row)
+    {
+        try
+        {
+            var source = row.GetType().GetProperty("IconBitmap")?.GetValue(row)
+                ?? row.GetType().GetProperty("SwatchArgb")?.GetValue(row);
+            if (source == null) return null;
+            if (icons.TryGetValue(source, out var cached)) return cached;
+            SKBitmap? bitmap;
+            switch (source)
+            {
+                case Avalonia.Media.Imaging.Bitmap image:
+                    using (var png = new MemoryStream())
+                    {
+                        image.Save(png, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                        bitmap = SKBitmap.Decode(png.ToArray());
+                    }
+                    break;
+                case SKBitmap sk: bitmap = sk.Copy(); break;
+                case SKImage picture: bitmap = SKBitmap.FromImage(picture); break;
+                case uint argb:
+                    bitmap = new SKBitmap(16, 16);
+                    bitmap.Erase(new SKColor(argb));
+                    break;
+                default: return null;
+            }
+            if (bitmap != null) icons.Add(source, bitmap);
+            return bitmap;
+        }
+        catch { return null; } // An unavailable icon must not hide the menu.
+    }
+
+    public void Dispose()
+    {
+        actions.Clear();
+        foreach (var bitmap in icons.Values) bitmap.Dispose();
+        icons.Clear();
+    }
 
     public bool TryTake(string id, out Action? action) => actions.Remove(id, out action);
 
@@ -86,7 +129,7 @@ internal sealed class NativeMenu
             if (enabled && children.Count == 0 && Get("Action") is Action callback)
                 actions.Add(id, callback);
             result.Add(new MapMenuItem {
-                Id = id, Label = label, IsChecked = Get("IsChecked") as bool?,
+                Id = id, Label = label, Icon = Icon(row), IsChecked = Get("IsChecked") as bool?,
                 IsEnabled = enabled && (children.Count > 0 || actions.ContainsKey(id)), Children = children,
                 ToolTip = Get("ToolTip") as string
             });

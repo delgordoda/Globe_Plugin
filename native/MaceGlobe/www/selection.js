@@ -2,7 +2,17 @@
 
 function platformSelection(C, scene, current, bridge, overlays) {
   const canvas = scene.canvas;
-  const rings = scene.primitives.add(new C.PointPrimitiveCollection());
+  // MACE already renders selection under its icons. Only supply a halo for fallback symbols.
+  const halos = scene.primitives.add(new C.BillboardCollection(), 0);
+  const glow = document.createElement("canvas");
+  glow.width = glow.height = 64;
+  const ctx = glow.getContext("2d");
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "rgba(94,220,94,.45)");
+  gradient.addColorStop(.55, "rgba(94,220,94,.28)");
+  gradient.addColorStop(1, "rgba(94,220,94,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
   const box = document.createElement("div");
   box.style.cssText = "position:fixed;pointer-events:none;z-index:1000;border:1px solid #67deff;background:#37cfff26";
   box.hidden = true;
@@ -12,10 +22,10 @@ function platformSelection(C, scene, current, bridge, overlays) {
   function sync(ids, enabled) {
     primary = enabled;
     selected = new Set(ids.filter(id => current.has(id)));
-    rings.removeAll();
-    for (const id of selected) {
-      rings.add({id, position: current.get(id).dot.position, pixelSize: 38,
-        color: C.Color.TRANSPARENT, outlineColor: C.Color.CYAN, outlineWidth: 2});
+    halos.removeAll();
+    if (!overlays.active) {
+      for (const id of selected)
+        halos.add({position: current.get(id).dot.position, image: glow, width: 48, height: 48});
     }
   }
 
@@ -137,6 +147,11 @@ function platformSelection(C, scene, current, bridge, overlays) {
         const placement = ground(end);
         if (placement) bridge.postMessage({placement, toolRevision});
       }
+      return;
+    }
+    if (gesture.menu && (gesture.placing || placing)) {
+      if (e.isTrusted && placing && gesture.toolRevision === toolRevision)
+        bridge.postMessage({placement:null, toolRevision});
       return;
     }
     const ids = hits(gesture.start, end, moved);
