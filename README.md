@@ -13,6 +13,8 @@ Override the installation directory with `-p:MaceDir="D:\MACE"` if needed. Rebui
 
 ## First activation
 
+For the prebuilt Windows x64 release, close MACE and copy both items inside [compiled](compiled/) directly into `C:\Users\Public\Documents\MACE\Plugins`. Keep `MaceGlobePlugIn.dll` beside the `MaceGlobe` folder. Skip the source build and manual file layout below.
+
 Use a non-operational MACE installation with WebView2 and WebGL available. With MACE closed, copy `MaceGlobePlugIn.dll` from `native/MaceGlobe/bin/Release/net10.0-windows` to `C:\Users\Public\Documents\MACE\Plugins`. From the same build folder, copy `Microsoft.Web.WebView2.Core.dll`, `notices` and `www` into the `MaceGlobe` subfolder there. Enable MACE Globe in the user plug-in settings. To roll back, disable it, exit MACE, then remove only that DLL and the MaceGlobe subfolder.
 
 Search for globe in the MACE ribbon search. Enable MaceGlobePlugIn if disabled, then choose Globe Plugin. The globe never opens by itself. Start it from the ribbon button or the map menu each time. With views unlinked, the first nonempty snapshot frames the mission. Fit mission recenters it and World returns to global view. The status line shows MACE time and state. Zoom in for names. The preview samples up to 500 current physical entities at 4 Hz using the mission dictionary keys. The globe can change the operator?s map selection. Operator-selected native menu actions can change the mission.

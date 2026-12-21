@@ -1,0 +1,389 @@
+"use strict";
+
+// Use terrain depth for symbols as well as geometry. Recheck elevated
+// anchors after terrain tiles refine so a ground platform cannot sink.
+function anchorSymbols(C, scene, ...collections) {
+  const point = new C.Cartographic();
+  let refresh = 0;
+  scene.preUpdate.addEventListener(() => {
+    const now = performance.now();
+    if (now < refresh || scene.mode !== C.SceneMode.SCENE3D) return;
+    refresh = now + 500;
+    for (const collection of collections) {
+      if (!collection.show) continue;
+      for (let i = 0; i < collection.length; i++) {
+        const symbol = collection.get(i);
+        if (!symbol.position || symbol.heightReference === C.HeightReference.CLAMP_TO_GROUND) continue;
+        if (!C.Cartographic.fromCartesian(symbol.position, scene.globe.ellipsoid, point)) continue;
+        const ground = scene.globe.getHeight(point);
+        if (ground !== undefined) symbol.heightReference = point.height <= ground + 1
+          ? C.HeightReference.CLAMP_TO_TERRAIN : C.HeightReference.NONE;
+      }
+    }
+  });
+}
+
+// Draws the overlays the host reads from the MACE 2D map: icons, text, lines,
+// polygons and circles, with MACE's own sizes, colors and layer visibility.
+function overlayControl(C, scene, changed) {
+  const billboards = scene.primitives.add(new C.BillboardCollection({scene}));
+  const labels = scene.primitives.add(new C.LabelCollection({scene}));
+  anchorSymbols(C, scene, billboards, labels);
+  const lines = scene.primitives.add(new C.PolylineCollection());
+  const fills = scene.primitives.add(new C.PrimitiveCollection());
+  const images = new Map();
+  const items = new Map();
+  const colors = new Map();
+  let active = false;
+  let moves = [];
+
+  function color(css, fallback) {
+    if (typeof css !== "string" || !/^#[0-9a-f]{8}$/.test(css)) return fallback;
+    let value = colors.get(css);
+    if (!value) colors.set(css, value = C.Color.fromCssColorString(css));
+    return value;
+  }
+  const ok = (lat, lon) => Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+
+  function path(pts) {
+    const out = [];
+    if (!Array.isArray(pts) || pts.length % 3 !== 0) return out;
+    for (let i = 0; i < pts.length; i += 3) {
+      if (!ok(pts[i], pts[i+1])) return [];
+      out.push(C.Cartesian3.fromDegrees(pts[i+1], pts[i], pts[i+2] ?? 0));
+    }
+    return out;
+  }
+  // A 2D route can contain extra vertices between altitude-bearing waypoints.
+  // Interpolate by along-track distance rather than dropping these to zero.
+  function route(pts) {
+    if (!Array.isArray(pts) || pts.length < 6 || pts.length % 3) return [];
+    if (!pts.some((v, i) => i % 3 === 2 && Number.isFinite(v))) return path(pts);
+    const nodes = [];
+    let distance = 0;
+    for (let i = 0; i < pts.length; i += 3) {
+      if (!ok(pts[i], pts[i+1])) return [];
+      const point = C.Cartographic.fromDegrees(pts[i+1], pts[i]);
+      const prev = nodes.at(-1);
+      const leg = prev && !C.Cartographic.equals(prev.point, point)
+        ? new C.EllipsoidGeodesic(prev.point, point) : null;
+      distance += leg?.surfaceDistance ?? 0;
+      nodes.push({point, leg, distance, z: pts[i+2]});
+    }
+    let left = nodes.findIndex(n => Number.isFinite(n.z));
+    for (let i = 0; i < left; i++) nodes[i].z = nodes[left].z;
+    for (let i = left + 1; i < nodes.length; i++) {
+      if (!Number.isFinite(nodes[i].z)) continue;
+      const span = nodes[i].distance - nodes[left].distance;
+      for (let j = left + 1; j < i; j++) {
+        const t = span ? (nodes[j].distance - nodes[left].distance) / span : 0;
+        nodes[j].z = C.Math.lerp(nodes[left].z, nodes[i].z, t);
+      }
+      left = i;
+    }
+    for (let i = left + 1; i < nodes.length; i++) nodes[i].z = nodes[left].z;
+    const positions = [];
+    for (const [i, node] of nodes.entries()) {
+      // Short segments keep long flight legs above the curved ellipsoid.
+      const steps = Math.min(128, Math.ceil((node.leg?.surfaceDistance ?? 0) / 5000));
+      for (let j = 1; j < steps; j++) {
+        const p = node.leg.interpolateUsingFraction(j / steps);
+        positions.push(C.Cartesian3.fromRadians(p.longitude, p.latitude,
+          C.Math.lerp(nodes[i-1].z, node.z, j / steps)));
+      }
+      positions.push(C.Cartesian3.fromRadians(node.point.longitude, node.point.latitude, node.z));
+    }
+    return positions;
+  }
+  function ring(lat, lon, meters, height, start = 0, sweep = 360) {
+    const out = [];
+    const d = meters / 6371008.8, la = C.Math.toRadians(lat), lo = C.Math.toRadians(lon);
+    for (let i = 0; i <= 72; i++) {
+      const b = C.Math.toRadians(start + sweep*i/72);
+      const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+      const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+      out.push(C.Cartesian3.fromRadians(lo2, la2, height ?? 0));
+    }
+    return out;
+  }
+
+  function place(target, p) {
+    const lifted = Number.isFinite(p[2]);
+    target.position = C.Cartesian3.fromDegrees(p[1], p[0], lifted ? p[2] : 0);
+    target.heightReference = lifted ? C.HeightReference.NONE : C.HeightReference.CLAMP_TO_GROUND;
+  }
+  const offset = s => new C.Cartesian2(Number(s.x) || 0, Number(s.y) || 0);
+
+  function draped(s) {
+    return s.t === "c" ? !Number.isFinite(s.p[2])
+      : !s.pts.some((v, i) => i % 3 === 2 && Number.isFinite(v));
+  }
+
+  const animated = new Set();
+
+  function showFrame(item, key) {
+    if (item.key === key) return;
+    item.url = images.get(key);
+    item.billboard.setImage(key, item.url);
+    item.key = key;
+  }
+
+  // Use one monotonic clock across position updates. Only swap the texture,
+  // keeping the same pick target, heading, dimensions and altitude.
+  function animate(item, seconds) {
+    const index = Math.floor(seconds / item.period) % item.frames.length;
+    showFrame(item, item.frames[index] ?? item.frames[0]);
+  }
+
+  scene.preUpdate.addEventListener(() => {
+    if (!animated.size) return;
+    const seconds = performance.now() / 1000;
+    for (const item of animated) animate(item, seconds);
+  });
+
+  const draw = {
+    r(s, item) {
+      const url = images.get(s.k);
+      if (!url || !Array.isArray(s.bounds) || !s.bounds.every(Number.isFinite)) return false;
+      const rectangle = C.Rectangle.fromDegrees(...s.bounds);
+      const provider = new C.SingleTileImageryProvider({url, rectangle, tileWidth:s.w, tileHeight:s.h});
+      const layer = scene.imageryLayers.addImageryProvider(provider);
+      layer.alpha = s.o;
+      if (item.raster) scene.imageryLayers.remove(item.raster, true);
+      item.raster = layer;
+      return true;
+    },
+    i(s, item) {
+      const url = images.get(s.k);
+      if (!url || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
+      const b = item.billboard ??= billboards.add({});
+      place(b, s.p);
+      b.id = s.platform;
+      item.move = s.move;
+      if (Array.isArray(s.frames) && s.frames.length > 1 && s.frames.length <= 201 &&
+          s.frames[0] === s.k && s.frames.every(key => images.has(key)) &&
+          Number.isFinite(s.period) && s.period > 0) {
+        item.frames = s.frames;
+        item.period = s.period;
+        animate(item, performance.now() / 1000);
+        animated.add(item);
+      } else {
+        animated.delete(item);
+        item.frames = undefined;
+        showFrame(item, s.k);
+      }
+      b.width = C.Math.clamp(Number(s.w) || 24, 2, 512);
+      b.height = C.Math.clamp(Number(s.h) || 24, 2, 512);
+      // MACE turns icons clockwise from north in degrees.
+      b.alignedAxis = s.r ? C.Cartesian3.UNIT_Z : C.Cartesian3.ZERO;
+      b.rotation = s.r ? -C.Math.toRadians(s.r) : 0;
+      b.color = C.Color.WHITE.withAlpha(Number.isFinite(s.o) ? s.o : 1);
+      b.pixelOffset = offset(s);
+      return true;
+    },
+    t(s, item) {
+      if (typeof s.s !== "string" || !Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
+      const l = item.label ??= labels.add({});
+      place(l, s.p);
+      // Cesium groups CRLF as one glyph but indexes line breaks by UTF-16 offset.
+      l.text = s.s.replace(/\r\n?/g, "\n");
+      const readout = Boolean(s.b);
+      const size = C.Math.clamp(Number(s.z) || 12, 6, 72);
+      const weight = s.bold && !readout ? "700 " : "400 ";
+      l.font = weight + size + (readout ? 'px "Segoe UI", sans-serif' : "px sans-serif");
+      const ink = color(s.c, C.Color.WHITE);
+      // Keep the bright, opaque fill without thickening the glyphs.
+      const bright = readout && ink.alpha > 0;
+      const peak = Math.max(ink.red, ink.green, ink.blue);
+      const gain = bright && peak > 0 ? Math.min(1.5, 1 / peak) : 1;
+      l.fillColor = bright
+        ? new C.Color(ink.red * gain, ink.green * gain, ink.blue * gain, 1)
+        : ink;
+      l.backgroundPadding = readout ? new C.Cartesian2(1, 1) : new C.Cartesian2(7, 5);
+      const outline = bright ? undefined : color(s.oc);
+      l.style = outline ? C.LabelStyle.FILL_AND_OUTLINE : C.LabelStyle.FILL;
+      if (outline) {
+        l.outlineColor = outline;
+        l.outlineWidth = Number(s.ow) || 1;
+      }
+      const back = color(s.b);
+      l.showBackground = Boolean(back);
+      if (back) l.backgroundColor = back;
+      // MACE anchors text by its baseline, top left, center or bottom.
+      l.verticalOrigin = [C.VerticalOrigin.BASELINE, C.VerticalOrigin.TOP, C.VerticalOrigin.CENTER, C.VerticalOrigin.BOTTOM][s.a] ?? C.VerticalOrigin.BASELINE;
+      l.horizontalOrigin = s.a === 1 ? C.HorizontalOrigin.LEFT
+        : [C.HorizontalOrigin.LEFT, C.HorizontalOrigin.CENTER, C.HorizontalOrigin.RIGHT][s.al] ?? C.HorizontalOrigin.LEFT;
+      l.pixelOffset = offset(s);
+      return true;
+    },
+    l(s, item) {
+      const points = s.evaluation ? s.pts.map((v,i) => i%3 === 2 && Number.isFinite(v) ? v+1 : v) : s.pts;
+      return outline(s, item, route(points));
+    },
+    p(s, item) {
+      const positions = path(s.pts);
+      fill(s, item, positions);
+      return outline(s, item, positions) || Boolean(item.fill);
+    },
+    c(s, item) {
+      if (!Array.isArray(s.p) || !ok(s.p[0], s.p[1]) || !(s.m > 0)) return false;
+      const positions = ring(s.p[0], s.p[1], s.m, s.p[2], s.start, s.sweep);
+      if (Number.isFinite(s.sweep)) {
+        if (s.inner > 0) positions.push(...ring(s.p[0], s.p[1], s.inner, 0, s.start, s.sweep).reverse());
+        else if (Math.abs(s.sweep) < 360) positions.push(C.Cartesian3.fromDegrees(s.p[1], s.p[0]));
+        positions.push(positions[0]);
+      }
+      fill(s, item, positions);
+      return outline(s, item, positions) || Boolean(item.fill);
+    },
+  };
+
+  function outline(s, item, positions) {
+    if (item.groundLine) { fills.remove(item.groundLine); item.groundLine = undefined; }
+    const stroke = color(s.c);
+    if (!stroke || positions.length < 2) {
+      if (item.line) { lines.remove(item.line); item.line = undefined; }
+      return false;
+    }
+    // Never substitute an ellipsoid-height line for a terrain ring.
+    if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
+    const material = s.gun
+      ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
+      : s.d
+      ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12})
+      : C.Material.fromType("Color", {color: stroke});
+    const width = C.Math.clamp(Number(s.w) || 1, 1, 20);
+    if (draped(s) && C.GroundPolylinePrimitive.isSupported(scene)) {
+      if (item.line) { lines.remove(item.line); item.line = undefined; }
+      item.groundLine = fills.add(new C.GroundPolylinePrimitive({
+        geometryInstances: new C.GeometryInstance({
+          geometry: new C.GroundPolylineGeometry({positions, width, granularity: s.rangeRing ? 250 : undefined}),
+        }),
+        appearance: new C.PolylineMaterialAppearance({material}),
+        classificationType: C.ClassificationType.TERRAIN,
+        allowPicking: false,
+      }));
+      return true;
+    }
+    if (item.line) { item.line.positions = positions; item.line.width = width; item.line.material = material; }
+    else item.line = lines.add({positions, width, material});
+    return true;
+  }
+
+  function fill(s, item, positions) {
+    if (item.fill) { fills.remove(item.fill); item.fill = undefined; }
+    const inside = color(s.f);
+    if (!inside || positions.length < 4) return;
+    const ground = draped(s) && C.GroundPrimitive.isSupported(scene);
+    const Primitive = ground ? C.GroundPrimitive : C.Primitive;
+    item.fill = fills.add(new Primitive({
+      classificationType: C.ClassificationType.TERRAIN,
+      allowPicking: false,
+      geometryInstances: new C.GeometryInstance({
+        geometry: new C.PolygonGeometry({
+          polygonHierarchy: new C.PolygonHierarchy(positions.slice(0, -1)),
+          perPositionHeight: !ground,
+          vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+        }),
+        attributes: {color: C.ColorGeometryInstanceAttribute.fromColor(inside)},
+      }),
+      appearance: new C.PerInstanceColorAppearance({flat: true, translucent: inside.alpha < 1}),
+      asynchronous: ground,
+    }));
+  }
+
+  function remove(item) {
+    animated.delete(item);
+    if (item.raster) scene.imageryLayers.remove(item.raster, true);
+    if (item.groundLine) fills.remove(item.groundLine);
+    if (item.billboard) billboards.remove(item.billboard);
+    if (item.label) labels.remove(item.label);
+    if (item.line) lines.remove(item.line);
+    if (item.fill) fills.remove(item.fill);
+  }
+
+  return {
+    // True while MACE overlays are on the globe, so the built-in markers can step aside.
+    get active() { return active; },
+    moveTarget(pick, point) {
+      const direct = pick?.primitive;
+      for (const item of items.values()) {
+        if (direct && item.move && item.billboard === direct && !moves.some(m => m.token === item.move))
+          return {token:item.move, url:item.url, w:direct.width, h:direct.height};
+      }
+      // Hit-test the native platform rectangles, including their transparent centers.
+      const horizon = scene.mode === C.SceneMode.SCENE3D
+        ? new C.EllipsoidalOccluder(scene.globe.ellipsoid, scene.camera.positionWC) : null;
+      let best, distance = Infinity;
+      for (const m of moves) {
+        const pos = C.Cartesian3.fromDegrees(m.lon, m.lat, m.height ?? 0);
+        if (horizon && !horizon.isPointVisible(pos)) continue;
+        const p = C.SceneTransforms.worldToWindowCoordinates(scene, pos);
+        if (!p || Math.abs(point.x-p.x) > m.w/2 || Math.abs(point.y-p.y) > m.h/2) continue;
+        const delta = C.Cartesian2.distance(point,p);
+        if (delta < distance) { best = m; distance = delta; }
+      }
+      if (!best) return;
+      const target = {token:best.token, platform:true, w:best.w, h:best.h,
+        origin:C.Cartographic.fromDegrees(best.lon,best.lat,best.height ?? 0)};
+      for (const item of items.values()) {
+        if (!item.billboard || item.move || !item.url) continue;
+        if (item.billboard === direct || (best.id && item.billboard.id === best.id)) {
+          target.url = item.url;
+          target.w = item.billboard.width;
+          target.h = item.billboard.height;
+          if (item.billboard === direct) break;
+        }
+      }
+      return target;
+    },
+    platformIcons() {
+      const icons = new Map();
+      for (const {billboard} of items.values())
+        if (billboard?.id && billboard.color.alpha > 0) icons.set(billboard.id, billboard);
+      return icons;
+    },
+    receive(data) {
+      if (data.clear) images.clear();
+      moves = Array.isArray(data.moves) ? data.moves : [];
+      let iconCount = 0;
+      for (const key of images.keys()) if (key.startsWith("i")) iconCount++;
+      if (data.images && typeof data.images === "object") {
+        for (const [key, value] of Object.entries(data.images)) {
+          if ((key.startsWith("r") || iconCount < 600) && /^[ir]\d+$/.test(key) && typeof value === "string" && /^[A-Za-z0-9+/=]+$/.test(value)) {
+            if (key.startsWith("i") && !images.has(key)) iconCount++;
+            images.set(key, "data:image/png;base64," + value);
+          }
+        }
+      }
+      const shapes = Array.isArray(data.s) ? data.s.slice(0, 4000) : [];
+      const activeRasters = new Set(shapes.filter(s => s?.t === "r").map(s => s.k));
+      for (const key of images.keys()) if (key.startsWith("r") && !activeRasters.has(key)) images.delete(key);
+      const seen = new Set();
+      for (const s of shapes) {
+        if (!s || typeof s.id !== "string" || !draw[s.t] || seen.has(s.id)) continue;
+        const signature = JSON.stringify(s);
+        let item = items.get(s.id);
+        if (item?.signature === signature) { seen.add(s.id); continue; }
+        if (item && item.type !== s.t) { remove(item); item = undefined; }
+        item ??= {type: s.t};
+        let drawn = false;
+        try { drawn = draw[s.t](s, item); } catch {}
+        if (!drawn) { remove(item); items.delete(s.id); continue; }
+        // An icon whose image has not arrived yet is retried on the next frame.
+        item.signature = signature;
+        items.set(s.id, item);
+        seen.add(s.id);
+      }
+      for (const [id, item] of items) {
+        if (seen.has(id)) continue;
+        remove(item);
+        items.delete(id);
+      }
+      if (!shapes.length) colors.clear();
+      const next = items.size > 0;
+      if (next !== active) { active = next; changed(active); }
+      scene.requestRender();
+    },
+  };
+}
