@@ -1,8 +1,36 @@
 # MACE Globe for MACE 2026
 
-Windows x64 companion for the installed MACE 2026 build. See the [API review](docs/mace-2026-plugin-feasibility.md). This project uses the host Avalonia NativeWebView directly to avoid browser navigation controls. The managed WebView2 SDK wraps the existing native handle. Cesium supplies offline rendering and Natural Earth II without the ArcGIS browser shell.
+[![Release](https://img.shields.io/github/v/release/delgordoda/Globe_Plugin)](https://github.com/delgordoda/Globe_Plugin/releases/latest) [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-For an illustrated feature guide and how-to, including where the compiled files go, see [MACE Globe Guide](docs/guide/MACE-Globe-Guide.html) or its [PDF](docs/guide/MACE-Globe-Guide.pdf).
+MACE Globe is a plug-in that shows your MACE mission on a 2D and 3D globe inside MACE. It runs offline on Windows x64 with MACE 2026.
+
+![MACE Globe showing a test mission in 3D inside the MACE window](docs/guide/img/globe-3d-terrain.jpg)
+
+**[Download the latest release](https://github.com/delgordoda/Globe_Plugin/releases/latest)** · **[Read the illustrated guide](https://delgordoda.github.io/Globe_Plugin/)** ([PDF](docs/guide/MACE-Globe-Guide.pdf)) · **[Licensing](#license)**
+
+## Features
+
+- 3D and 2D views, attached to the MACE window or in a separate window
+- Side-by-side layout and views linked with the native MACE map
+- MACE map imagery, terrain, symbols and overlays on the globe
+- Map Editor and ACO drawings with altitude bands
+- Animated emission beams, engagement rings and mission rehearsal graphics
+- MACE's own right-click menus, platform moves and Mission Builder placement
+- No server, listening port or external browser
+
+Some features have not been fully verified in MACE. The sections below say which.
+
+## Install the release
+
+You need a licensed MACE 2026 installation, the Microsoft Edge WebView2 Runtime and a GPU with WebGL. Use a non-operational MACE installation first.
+
+1. Close MACE.
+2. Extract the release ZIP into `C:\Users\Public\Documents\MACE\Plugins`. Keep `MaceGlobePlugIn.dll` beside the `MaceGlobe` folder.
+3. Start MACE, search for *globe* in the ribbon and enable **MaceGlobePlugIn** if it is disabled.
+
+## Build from source
+
+The project uses the host Avalonia NativeWebView directly to avoid browser navigation controls. The managed WebView2 SDK wraps the existing native handle. Cesium supplies offline rendering and Natural Earth II without the ArcGIS browser shell. See the [API review](docs/mace-2026-plugin-feasibility.md) for background.
 
 From the repository root with .NET 10 SDK, Node 22.17 or later and npm installed, run
 
@@ -19,7 +47,7 @@ For the prebuilt Windows x64 release, close MACE and copy both items inside [com
 
 Use a non-operational MACE installation with WebView2 and WebGL available. With MACE closed, copy `MaceGlobePlugIn.dll` from `native/MaceGlobe/bin/Release/net10.0-windows` to `C:\Users\Public\Documents\MACE\Plugins`. From the same build folder, copy `Microsoft.Web.WebView2.Core.dll`, `notices` and `www` into the `MaceGlobe` subfolder there. Enable MACE Globe in the user plug-in settings. To roll back, disable it, exit MACE, then remove only that DLL and the MaceGlobe subfolder.
 
-Search for globe in the MACE ribbon search. Enable MaceGlobePlugIn if disabled, then choose Globe Plugin. The globe never opens by itself. Start it from the ribbon button or the map menu each time. With views unlinked, the first nonempty snapshot frames the mission. Fit mission recenters it and World returns to global view. The status line shows MACE time and state. Zoom in for names. The preview samples up to 500 current physical entities at 4 Hz using the mission dictionary keys. The globe can change the operator?s map selection. Operator-selected native menu actions can change the mission.
+Search for globe in the MACE ribbon search. Enable MaceGlobePlugIn if disabled, then choose Globe Plugin. The globe never opens by itself. Start it from the ribbon button or the map menu each time. With views unlinked, the first nonempty snapshot frames the mission. Fit mission recenters it and World returns to global view. The status line shows MACE time and state. Zoom in for names. The preview samples up to 500 current physical entities at 4 Hz using the mission dictionary keys. The globe can change the operator’s map selection. Operator-selected native menu actions can change the mission.
 
 ## Ribbon menu
 
@@ -73,9 +101,9 @@ When MACE shows **Aggregate** connections, the globe draws each visible parent-t
 
 SAM TDL links and their outlines also draw solid and follow terrain. Other tactical data links draw solid and follow terrain when both endpoints match unambiguous land platforms. Otherwise they retain the usual overlay heights. These lines do not indicate radio line of sight.
 
-In Primary mode, right-click or Alt-click the globe to open the native menu with available icons and color swatches. Globe-only actions are grouped under **MACE Globe** at the bottom. Right-drag still zooms. Click a platform to select it in MACE. Shift-click toggles membership. Shift-drag replaces the selection with the displayed platform centers in the box. Click empty space or press Escape to clear. Selection uses the native MACE highlight or a subtle green halo with fallback symbols. Right-clicking a selected platform preserves the group. Use **MACE Globe ? Selected platforms** to zoom to the group or clear it. Shift+F10 also opens the menu.
+In Primary mode, right-click or Alt-click the globe to open the native menu with available icons and color swatches. Globe-only actions are grouped under **MACE Globe** at the bottom. Right-drag still zooms. Click a platform to select it in MACE. Shift-click toggles membership. Shift-drag replaces the selection with the displayed platform centers in the box. Click empty space or press Escape to clear. Selection uses the native MACE highlight or a subtle green halo with fallback symbols. Right-clicking a selected platform preserves the group. Use **MACE Globe › Selected platforms** to zoom to the group or clear it. Shift+F10 also opens the menu.
 
-Choose **MACE Globe ? Return to MACE map** to close the globe and use the original 2D command menus. The plug-in contributes **Open MACE Globe attached to MACE** to the original map background, entity, aggregate and selection menus. The globe attempts to display the original MACE platform, group and background submenu trees above its own controls. Selecting an enabled native item invokes its MACE callback. Reopen the menu if the selection changes. Use the original map for tools that require further 2D clicks, waypoint placement or viewer follow. This adapter depends on internal MACE 2026 menu builders. If unavailable, the globe falls back to its own menu. Selection is limited to the current 500-platform snapshot. Overlapping icons can be ambiguous. See [ARMOR content findings](docs/armor-content.md).
+Choose **MACE Globe › Return to MACE map** to close the globe and use the original 2D command menus. The plug-in contributes **Open MACE Globe attached to MACE** to the original map background, entity, aggregate and selection menus. The globe attempts to display the original MACE platform, group and background submenu trees above its own controls. Selecting an enabled native item invokes its MACE callback. Reopen the menu if the selection changes. Use the original map for tools that require further 2D clicks, waypoint placement or viewer follow. This adapter depends on internal MACE 2026 menu builders. If unavailable, the globe falls back to its own menu. Selection is limited to the current 500-platform snapshot. Overlapping icons can be ambiguous. See [ARMOR content findings](docs/armor-content.md).
 
 With **MACE overlays** enabled, the globe plays powered animated icons such as helicopter rotors using the decoded MACE images and frame period. Playback uses the globe’s local clock at up to 30 frames per second, so the two maps may show different animation phases. Stationary icons use the first frame while loading or when powered off. The plug-in shares images in memory, allowing 400 primary images and 200 additional animation frames. Incomplete sequences stay on the first frame. Access to decoded frames depends on the installed map engine’s private _images field.
 
@@ -115,7 +143,7 @@ Colored waypoint-leg runs use MACE stroke colors and interpolate missing heights
 
 In Primary mode, drag a Mission Builder catalog entry onto visible terrain. A temporary transparent window receives native catalog drops above WebView2. Both the window and the embedded view handle Avalonia?s bubbling drop events. Drops already handled by MACE are ignored.
 
-For click placement, select a catalog entry, then choose **Add selected platform** from the **MACE Globe** submenu of the right-click menu or **View ? MACE Globe** dropdown. Click visible terrain when the crosshair appears. This option works independently of the host?s repeat-placement mode, which can arm after a successful drop. Right-click, Alt-click or press Escape to exit placement. The next right-click opens the normal menu. Clicking outside the globe, including the ribbon or settings, also ends placement and lets the clicked control respond. The globe passes the operator's gesture to MACE's existing drop handler or armed placement tool. Host preferences govern repeated placement. No platform definition or command comes from the embedded page.
+For click placement, select a catalog entry, then choose **Add selected platform** from the **MACE Globe** submenu of the right-click menu or **View › MACE Globe** dropdown. Click visible terrain when the crosshair appears. This option works independently of the host?s repeat-placement mode, which can arm after a successful drop. Right-click, Alt-click or press Escape to exit placement. The next right-click opens the normal menu. Clicking outside the globe, including the ribbon or settings, also ends placement and lets the clicked control respond. The globe passes the operator's gesture to MACE's existing drop handler or armed placement tool. Host preferences govern repeated placement. No platform definition or command comes from the embedded page.
 
 This integration uses MACE 2026 internal input handlers. Catalog drops require Avalonia to receive the drag over WebView2 and the underlying 2D map to represent the picked location. Drops that fail the coordinate round trip are ignored. Existing platform moves, files and group-template member drags are outside this handler. The operator reported on December 22, 2026 that Mission Builder placement works.
 
@@ -128,3 +156,23 @@ MACE range rings follow the terrain and retain their original color and width. A
 With Primary mode and MACE overlays enabled, hold Ctrl and left-drag a platform icon or waypoint node. Release the mouse over terrain while still holding Ctrl. A translucent copy follows the pointer. Platform moves display a light blue line from the original position with WGS84 surface distance in nautical miles and initial bearing in degrees true. MACE receives the move only on release through the icon's native drag callbacks. MACE controls any altitude changes, prompts and restrictions. Releasing Ctrl early cancels the move. Plain left-drag uses the current camera mode, including over icons. Shift+right-drag tilts and rotates in 3D. Shift+left-drag remains box selection.
 
 Escape, loss of focus and releasing off the globe cancel the preview. Exit placement or other map tools before moving an icon. Waypoint nodes use direct icon hits. Platform moves use the projected MACE hit rectangles independently of visible icon pixels. The nearest eligible center wins when rectangles overlap. Only enabled handlers without extra drag constraints are eligible. Fallback symbols are display-only for dragging. The operator reported on December 22, 2026 that Ctrl-drag moves of platforms and waypoints work.
+
+## Contributing and support
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to build and submit changes. Report bugs in [Issues](https://github.com/delgordoda/Globe_Plugin/issues) and vulnerabilities through the [security policy](SECURITY.md). Never post classified, controlled or operational information.
+
+## License
+
+MACE Globe's original code is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 MACE Globe contributors.
+
+| Material | License |
+| --- | --- |
+| MACE Globe | [Apache 2.0](LICENSE) |
+| CesiumJS and its bundled components | [Apache 2.0 and others](LICENSE-CesiumJS.md) |
+| milsymbol | [MIT](LICENSE-milsymbol.txt) |
+| Microsoft Edge WebView2 SDK | [BSD-style](LICENSE-WebView2.txt) |
+| MACE Developers API Guide, and the MACE interface and icons in screenshots | Copyright Battlespace Simulations, not covered by the Apache License |
+
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for versions and details.
+
+MACE Globe is an independent project. It is not a Battlespace Simulations product. Battlespace Simulations and MACE are registered trademarks of Battlespace Simulations, Inc. MACE itself is not included and needs its own license.

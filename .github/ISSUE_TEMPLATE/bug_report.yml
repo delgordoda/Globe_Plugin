@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in MACE Globe does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Do not include classified, controlled or operational information, mission files, or screenshots and logs that show them.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a synthetic mission.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MACE Globe version
+      placeholder: v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: mace
+    attributes:
+      label: MACE version
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and GPU
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Before you submit
+      options:
+        - label: This report contains no classified, controlled or operational information.
+          required: true
