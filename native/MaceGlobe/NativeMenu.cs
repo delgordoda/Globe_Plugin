@@ -15,6 +15,9 @@ internal sealed class NativeMenu : IDisposable
 {
     private readonly Dictionary<string, Action> actions = new();
 
+    // UI thread only. Lets our own contributors skip menus being copied into the globe menu.
+    public static bool Reading { get; private set; }
+
     // MACE owns the source images. Retain only our converted copies until Closed.
     private readonly Dictionary<object, SKBitmap> icons = new();
 
@@ -62,6 +65,7 @@ internal sealed class NativeMenu : IDisposable
     public List<MapMenuItem> Read(TiledMapControl? viewer, HashSet<IPhysicalEntity> selected, string? request)
     {
         if (viewer == null) return [];
+        Reading = true;
         try
         {
             var app = AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetName().Name == "MACE");
@@ -104,6 +108,7 @@ internal sealed class NativeMenu : IDisposable
             return Copy(rows as IEnumerable, 0, ref count);
         }
         catch { return []; } // Host version or map context unavailable.
+        finally { Reading = false; }
     }
 
     private List<MapMenuItem> Copy(IEnumerable? rows, int depth, ref int count, bool parentEnabled = true)

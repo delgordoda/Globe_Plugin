@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>MACE Globe Guide</title>
+<style>
+/* Layout: one reading column with full-width screenshots; a printed manual first, a web page second. */
+:root {
+  --paper: #f6f8fb;
+  --card: #ffffff;
+  --ink: #17202b;
+  --muted: #566475;
+  --rule: #d6dde6;
+  --badge: #3a5892;      /* ribbon icon badge */
+  --track: #e08a12;      /* ribbon icon mission track */
+  --track-soft: #fff3e0;
+  --code-bg: #eef2f7;
+  --ok: #1f7a4a;
+  --ok-soft: #e3f4ea;
+  --wait: #8a5a00;
+  --wait-soft: #fff4d6;
+  --display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #11161d; --card: #19212b; --ink: #e6ecf3; --muted: #9eacbd; --rule: #2c3846;
+  --badge: #8fb0ee; --track: #ffad3d; --track-soft: #2d2313; --code-bg: #212b37;
+  --ok: #6fd39d; --ok-soft: #173326; --wait: #ffc85c; --wait-soft: #33290f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --paper: #11161d; --card: #19212b; --ink: #e6ecf3; --muted: #9eacbd; --rule: #2c3846;
+  --badge: #8fb0ee; --track: #ffad3d; --track-soft: #2d2313; --code-bg: #212b37;
+  --ok: #6fd39d; --ok-soft: #173326; --wait: #ffc85c; --wait-soft: #33290f; color-scheme: dark }
+
+* { box-sizing: border-box }
+html { scroll-behavior: smooth }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--body) }
+.wrap { max-width: 1000px; margin: 0 auto; padding-block: 40px 72px; display: grid; gap: 28px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)) }
+.prose { max-width: 68ch }
+h1, h2, h3 { font-family: var(--display); line-height: 1.15; text-wrap: balance; margin: 0 }
+h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); font-weight: 600; letter-spacing: -.01em }
+h2 { font-size: 1.75rem; font-weight: 600 }
+h3 { font-size: 1.15rem; font-weight: 600; margin: 1.6rem 0 .5rem }
+p { margin: .7rem 0 }
+a { color: var(--badge) }
+a:focus-visible { outline: 3px solid var(--track); outline-offset: 2px; border-radius: 3px }
+code, kbd, .path { font-family: var(--mono); font-size: .88em }
+code, .path { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere }
+kbd { border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: .05em .4em; background: var(--card); white-space: nowrap }
+strong.ui { font-weight: 600 }
+
+/* Each page of the PDF is a sheet on screen: cover, contents, then one sheet per section. */
+.sheet { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: clamp(20px, 4vw, 40px); min-width: 0; scroll-margin-top: 16px }
+
+header.cover { display: grid; gap: 1.1rem }
+.eyebrow { font: 600 .78rem/1 var(--body); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; gap: .6rem; align-items: center; flex-wrap: wrap }
+.eyebrow svg { width: 28px; height: 28px; flex: none }
+.lede { font-size: 1.15rem; color: var(--muted); max-width: 60ch; margin: 0 }
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none }
+.facts li { font-size: .85rem; border: 1px solid var(--rule); border-radius: 999px; padding: .2rem .7rem; background: var(--paper) }
+.cover figure { margin-bottom: 0 }
+.credit { font-size: .82rem; color: var(--muted); margin: 0 }
+
+.sec-head { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; margin-bottom: .4rem; padding-bottom: .7rem; border-bottom: 2px solid var(--track) }
+.sec-head .n { font: 600 1rem/1 var(--display); color: var(--track); font-variant-numeric: tabular-nums }
+.sec-head h2 { flex: 1 1 auto; min-width: 0 }
+.to-toc { font-size: .82rem; white-space: nowrap; text-decoration: none; border: 1px solid var(--rule); border-radius: 999px; padding: .15rem .65rem }
+.to-toc:hover { background: var(--code-bg) }
+
+nav.toc h2 { margin-bottom: 1rem }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem }
+nav.toc li a { display: grid; grid-template-columns: 2rem 1fr auto; gap: .2rem .8rem; align-items: baseline; padding: .55rem .6rem; border-radius: 6px; text-decoration: none; color: var(--ink) }
+nav.toc li a:hover { background: var(--code-bg) }
+nav.toc .n { font: 600 1rem/1 var(--display); color: var(--track); font-variant-numeric: tabular-nums }
+nav.toc .t { font-weight: 600; color: var(--badge) }
+nav.toc .d { grid-column: 2 / 3; font-size: .86rem; color: var(--muted) }
+nav.toc .pg { display: none; font-variant-numeric: tabular-nums; color: var(--muted) }
+
+figure { margin: .8rem 0 1.2rem }
+figure img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--rule); background: #1b2128 }
+figure.small img { width: auto; max-width: min(100%, 520px) }
+figcaption { font-size: .86rem; color: var(--muted); margin-top: .45rem; max-width: 80ch }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.2rem; align-items: start }
+.pair > * { min-width: 0 }
+.unit { min-width: 0 }
+
+.table-scroll { overflow-x: auto; margin: .8rem 0 1.2rem }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; background: var(--card) }
+th, td { text-align: left; vertical-align: top; padding: .5rem .7rem; border-bottom: 1px solid var(--rule) }
+th { font: 600 .74rem/1.3 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--code-bg) }
+td:first-child { white-space: nowrap }
+td.long { white-space: normal }
+
+ol.steps { counter-reset: step; list-style: none; padding: 0; margin: 1rem 0 }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 2.4rem; margin: .7rem 0 }
+ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: .05rem; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+  background: var(--badge); color: var(--card); font: 600 .85rem/1.6rem var(--body); text-align: center }
+
+pre { background: var(--code-bg); border-radius: 6px; padding: .8rem 1rem; overflow-x: auto; font: .85rem/1.5 var(--mono); margin: .8rem 0 }
+pre.tree { line-height: 1.45 }
+pre.tree b { color: var(--track); font-weight: 600 }
+pre.tree i { color: var(--muted); font-style: normal }
+
+.note { border-left: 4px solid var(--track); background: var(--track-soft); padding: .7rem 1rem; border-radius: 0 6px 6px 0; margin: 1rem 0; font-size: .95rem }
+.note strong:first-child { display: block; margin-bottom: .15rem }
+.pill { display: inline-block; font: 600 .72rem/1.5 var(--body); padding: 0 .5rem; border-radius: 999px; white-space: nowrap }
+.pill.ok { background: var(--ok-soft); color: var(--ok) }
+.pill.wait { background: var(--wait-soft); color: var(--wait) }
+.pill.host { background: var(--code-bg); color: var(--badge) }
+.aside { color: var(--muted); font-style: italic }
+
+@media print {
+  /* The ID-level :not() outranks the dark-theme selectors so paper is always light. */
+  :root:not(#print) { --paper: #fff; --card: #fff; --ink: #111; --muted: #4d5a69; --rule: #cfd6df; --badge: #2e4a80; --track: #b86a00;
+    --track-soft: #fff6e8; --code-bg: #f0f3f7; --ok: #17633b; --ok-soft: #e6f4ec; --wait: #6f4800; --wait-soft: #fff3d1; color-scheme: light }
+  @page { size: Letter; margin: 16mm 15mm 18mm }
+  html { scroll-behavior: auto }
+  body { font-size: 10pt; line-height: 1.5; background: #fff }
+  p { margin: .5rem 0 }
+  th, td { padding: .3rem .55rem }
+  ol.steps { margin: .6rem 0 }
+  ol.steps > li { margin: .4rem 0 }
+  pre { margin: .5rem 0; padding: .6rem .8rem }
+  .table-scroll { margin: .5rem 0 .8rem }
+  .sec-head { margin-bottom: .2rem; padding-bottom: .5rem }
+  .wrap { display: block; padding: 0; max-width: none }
+  .sheet { border: 0; border-radius: 0; padding: 0; background: none }
+  /* Cover, contents and every section each start a new page. */
+  .sheet + .sheet { break-before: page }
+  h2, h3, .sec-head { break-after: avoid }
+  /* Nothing that reads as one piece is split across pages. */
+  p, li, ul, ol, pre, table, tr, figure, .note, .unit, .pair { break-inside: avoid }
+  /* A screenshot always stays with the heading or text introducing it. */
+  figure { break-before: avoid }
+  figure { margin: .5rem 0 .9rem }
+  figure img { width: auto; max-width: 100%; max-height: 80mm }
+  figure.small img { max-height: 74mm }
+  .cover figure img { max-height: 120mm }
+  h3 { margin-top: 1.2rem }
+  nav.toc h2 { margin-bottom: .6rem }
+  nav.toc .pg { display: block }
+  nav.toc .d { font-size: .8rem }
+  nav.toc li a { padding: .32rem 0; border-bottom: 1px dotted var(--rule); border-radius: 0; gap: 0 .8rem }
+  a { text-decoration: none }
+  .to-toc { border: 0; padding: 0 }
+}
+@media (max-width: 520px) { td:first-child { white-space: normal } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="cover sheet">
+  <div class="eyebrow">
+    <svg viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="251" fill="#3a5892"/><g transform="matrix(1.1 0 0 1.1 -25.6 -25.6)"><g transform="rotate(-20 256 256)" fill="none" stroke="#d3ddf2" stroke-width="14" stroke-linecap="round"><circle cx="256" cy="256" r="178" fill="#4c6fb3" stroke="none"/><path d="M78 256H434M105.5 161H406.5M105.5 351H406.5M256 78V434"/><ellipse cx="256" cy="256" rx="88" ry="178"/><circle cx="256" cy="256" r="178" stroke="#fff" stroke-width="22"/></g><g stroke-linecap="round" stroke-linejoin="round"><path d="M130 350Q215 165 384 171" fill="none" stroke="#2b426f" stroke-width="58"/><circle cx="130" cy="350" r="40" fill="#2b426f"/><path d="M440 172 364 128 384 171 364 214Z" fill="#2b426f" stroke="#2b426f" stroke-width="30"/><path d="M130 350Q215 165 384 171" fill="none" stroke="#ffa126" stroke-width="30"/><circle cx="130" cy="350" r="25" fill="#ffa126"/><path d="M440 172 364 128 384 171 364 214Z" fill="#ffa126" stroke="#ffa126" stroke-width="6"/></g></g></svg>
+    MACE 2026 plug-in · Feature guide and how-to
+  </div>
+  <h1>MACE Globe</h1>
+  <p class="lede">A 3D globe that mirrors the MACE map. It shows the same map layers, icons, routes, drawings and elevation in 3D, beside or in place of the native 2D map, and keeps MACE in charge of the mission.</p>
+  <ul class="facts">
+    <li>Windows x64</li><li>.NET 10</li><li>MACE 2026</li><li>Offline: no server, no external browser</li><li>Nothing saved to disk</li>
+  </ul>
+  <figure>
+    <img src="img/globe-3d-terrain.jpg" alt="MACE Globe in 3D over Mount Rainier with a green route, receivers and two orbit tracks at altitude, drawn over the MACE map imagery">
+    <figcaption>The globe attached to MACE in 3D. The MACE map, overlays and ARMOR terrain are all on. The green route crosses Mount Rainier, and the two orbits sit at aircraft altitude.</figcaption>
+  </figure>
+  <p class="credit">Screenshots: MACE 2026 with the unclassified test mission <code>Test_rcvr_mission_RadarTest_Tdoa</code>, captured December 21, 2026, cropped to the MACE window.</p>
+</header>
+
+<nav class="toc sheet" id="contents" aria-labelledby="h-contents">
+  <h2 id="h-contents">Contents</h2>
+  <ol>
+    <li><a href="#install"><span class="n">1</span><span class="t">Install the plug-in</span><span class="pg" data-for="install">3</span><span class="d">Where the compiled files go, building from source</span></a></li>
+    <li><a href="#open"><span class="n">2</span><span class="t">Open the globe</span><span class="pg" data-for="open">5</span><span class="d">The ribbon button and every dropdown setting</span></a></li>
+    <li><a href="#layers"><span class="n">3</span><span class="t">Map, overlays and terrain</span><span class="pg" data-for="layers">7</span><span class="d">What the globe mirrors from MACE</span></a></li>
+    <li><a href="#camera"><span class="n">4</span><span class="t">Move the camera</span><span class="pg" data-for="camera">9</span><span class="d">On-map controls, mouse and keyboard</span></a></li>
+    <li><a href="#split"><span class="n">5</span><span class="t">Side by side and linked views</span><span class="pg" data-for="split">10</span><span class="d">Native map and globe together, moving as one</span></a></li>
+    <li><a href="#flat"><span class="n">6</span><span class="t">2D view</span><span class="pg" data-for="flat">11</span><span class="d">A flat map in the globe pane</span></a></li>
+    <li><a href="#floating"><span class="n">7</span><span class="t">Floating window</span><span class="pg" data-for="floating">12</span><span class="d">The globe in its own window</span></a></li>
+    <li><a href="#menu"><span class="n">8</span><span class="t">Right-click menu</span><span class="pg" data-for="menu">13</span><span class="d">Native MACE actions and the MACE Globe submenu</span></a></li>
+    <li><a href="#select"><span class="n">9</span><span class="t">Select platforms</span><span class="pg" data-for="select">14</span><span class="d">Click, Shift-click and box selection</span></a></li>
+    <li><a href="#move"><span class="n">10</span><span class="t">Move platforms and waypoints</span><span class="pg" data-for="move">15</span><span class="d">Ctrl-drag with distance and bearing</span></a></li>
+    <li><a href="#place"><span class="n">11</span><span class="t">Place from Mission Builder</span><span class="pg" data-for="place">16</span><span class="d">Drag and drop or click placement</span></a></li>
+    <li><a href="#readout"><span class="n">12</span><span class="t">Cursor read-out</span><span class="pg" data-for="readout">17</span><span class="d">The MACE status bar, fed from the globe</span></a></li>
+    <li><a href="#graphics"><span class="n">13</span><span class="t">Beams, drawings and MRT graphics</span><span class="pg" data-for="graphics">18</span><span class="d">Emissions, Map Editor shapes, coverage and links</span></a></li>
+    <li><a href="#status"><span class="n">14</span><span class="t">Verification status and limits</span><span class="pg" data-for="status">19</span><span class="d">What has been checked in MACE</span></a></li>
+    <li><a href="#trouble"><span class="n">15</span><span class="t">Troubleshooting and removal</span><span class="pg" data-for="trouble">20</span><span class="d">Common symptoms and how to roll back</span></a></li>
+  </ol>
+</nav>
+
+<section id="install" class="sheet" aria-labelledby="h-install">
+  <div class="sec-head"><span class="n">1</span><h2 id="h-install">Install the plug-in</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <p class="prose">MACE loads plug-ins from one shared folder. MACE Globe needs two items there: the plug-in DLL and a <code>MaceGlobe</code> folder next to it. Both come ready-made in the repository's <code>compiled</code> folder.</p>
+
+  <div class="unit">
+    <h3>Requirements</h3>
+    <ul class="prose">
+      <li>Windows x64 with MACE 2026 installed. The default location is <span class="path">C:\Program Files\Battlespace Simulations\MACE</span>.</li>
+      <li>Microsoft Edge WebView2 Runtime and a GPU with WebGL. Both are standard on current Windows 11.</li>
+      <li>A non-operational MACE installation for first use.</li>
+      <li>For terrain: an elevation source in MACE, such as ARMOR terrain through the HM10 plug-in.</li>
+    </ul>
+  </div>
+
+  <div class="unit">
+    <h3>Install the prebuilt files</h3>
+    <ol class="steps prose">
+      <li><strong>Close MACE.</strong> Windows locks the DLL while MACE is running.</li>
+      <li>Open the repository's <span class="path">compiled</span> folder. It holds <code>MaceGlobePlugIn.dll</code> and the <code>MaceGlobe</code> folder.</li>
+      <li>Copy <strong>both</strong> into <span class="path">C:\Users\Public\Documents\MACE\Plugins</span>. Keep the DLL directly in <code>Plugins</code>, beside the <code>MaceGlobe</code> folder. Don't put it inside that folder.</li>
+      <li>Start MACE. Type <em>globe</em> in the ribbon search and make sure <strong class="ui">MaceGlobePlugIn</strong> is enabled in the user plug-in settings.</li>
+    </ol>
+  </div>
+
+  <div class="unit">
+    <h3>Plugins folder after installing</h3>
+    <p class="prose">Other plug-ins in the folder are left as they are.</p>
+<pre class="tree">C:\Users\Public\Documents\MACE\Plugins\
+├── <b>MaceGlobePlugIn.dll</b>              <i>the plug-in MACE loads</i>
+├── <b>MaceGlobe\</b>
+│   ├── Microsoft.Web.WebView2.Core.dll  <i>WebView2 wrapper</i>
+│   ├── notices\                     <i>third-party licenses</i>
+│   └── www\                         <i>offline globe page, Cesium and milsymbol</i>
+├── <i>…other plug-ins (left as they are)</i></pre>
+  </div>
+
+  <div class="unit">
+    <h3>Copy from PowerShell</h3>
+    <p class="prose">Run this in the repository folder with MACE closed:</p>
+<pre>Copy-Item .\compiled\MaceGlobePlugIn.dll, .\compiled\MaceGlobe `
+  -Destination 'C:\Users\Public\Documents\MACE\Plugins' -Recurse -Force</pre>
+  </div>
+
+  <div class="unit">
+    <h3>Build from source instead</h3>
+    <p class="prose">With the .NET 10 SDK, Node 22.17 or later and npm installed, run these from the repository root:</p>
+<pre>npm.cmd --prefix native/MaceGlobe ci --ignore-scripts
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Build-And-Install.ps1</pre>
+    <p class="prose">The script builds Release, then stages and hash-checks the files in <code>compiled</code>. If MACE is closed, it copies them to the Plugins folder. If MACE is running, it leaves the installed files alone and tells you the staged build is ready. Close MACE and run it again to install. If MACE is installed somewhere else, add <code>-MaceDir "D:\MACE"</code>. No MACE assemblies are bundled.</p>
+  </div>
+</section>
+
+<section id="open" class="sheet" aria-labelledby="h-open">
+  <div class="sec-head"><span class="n">2</span><h2 id="h-open">Open the globe</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <p class="prose">The globe never opens on its own. Start it from the MACE ribbon each time.</p>
+  <div class="unit">
+    <ol class="steps prose">
+      <li>Open the <strong class="ui">View</strong> tab of the MACE ribbon.</li>
+      <li>Click the globe button in the <strong class="ui">View</strong> group. Its tooltip reads <strong class="ui">Globe Plugin</strong>. Click it again to close the globe.</li>
+      <li>Use the arrow beside the button for every setting. Check marks show what's on.</li>
+    </ol>
+    <figure>
+      <img src="img/ribbon-button.jpg" alt="MACE View ribbon with the Globe Plugin button highlighted: a blue badge with a globe and an orange track, followed by a dropdown arrow">
+      <figcaption>The Globe Plugin button and its dropdown arrow on the View ribbon.</figcaption>
+    </figure>
+  </div>
+
+  <div class="unit">
+    <h3>The dropdown</h3>
+    <div class="pair">
+      <figure class="small">
+        <img src="img/ribbon-dropdown.jpg" alt="Globe Plugin dropdown with Show globe, Attach to MACE, 3D view, MACE map, MACE overlays, MACE terrain and Camera controls checked">
+        <figcaption>The dropdown with the globe open and default settings.</figcaption>
+      </figure>
+      <p class="prose">Every globe setting lives here. Items with a check mark are on. Settings last until MACE closes, including when you switch between attached and floating. They aren't saved to disk.</p>
+    </div>
+  </div>
+
+  <div class="unit">
+    <h3>Dropdown items and defaults</h3>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Item</th><th>Default</th><th class="long">What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Show globe</td><td>—</td><td class="long">Opens or closes the globe. Same as clicking the button.</td></tr>
+          <tr><td>Attach to MACE</td><td>On</td><td class="long">Places the globe over the MACE map. Off opens it in its own window.</td></tr>
+          <tr><td>Side by side</td><td>Off</td><td class="long">Native map on the left, globe on the right. Needs Attach.</td></tr>
+          <tr><td>Link views</td><td>Off</td><td class="long">Panning or zooming either map moves the other.</td></tr>
+          <tr><td>Add selected platform</td><td>—</td><td class="long">Places the selected Mission Builder entry with your next click on the globe.</td></tr>
+          <tr><td>3D view / 2D view</td><td>3D</td><td class="long">How the globe pane renders.</td></tr>
+          <tr><td>MACE map</td><td>On</td><td class="long">Drapes the MACE map imagery over the globe.</td></tr>
+          <tr><td>MACE overlays</td><td>On</td><td class="long">Mirrors MACE icons, labels, routes and drawings.</td></tr>
+          <tr><td>MACE terrain</td><td>On</td><td class="long">Shapes the globe with MACE elevation data.</td></tr>
+          <tr><td>Camera controls</td><td>On</td><td class="long">Shows the on-map zoom, drag mode, compass and fit buttons.</td></tr>
+          <tr><td>Fit mission</td><td>—</td><td class="long">Frames every platform.</td></tr>
+          <tr><td>World view</td><td>—</td><td class="long">Returns to the whole Earth.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="layers" class="sheet" aria-labelledby="h-layers">
+  <div class="sec-head"><span class="n">3</span><h2 id="h-layers">Map, overlays and terrain</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <h3>Before: the native map</h3>
+    <figure>
+      <img src="img/mace-native-map.jpg" alt="The native MACE 2D map of the Puget Sound mission area before the globe is opened">
+      <figcaption>The native MACE 2D map with the globe closed.</figcaption>
+    </figure>
+  </div>
+  <div class="unit">
+    <h3>After: the same mission on the globe</h3>
+    <p class="prose">With <strong class="ui">Attach to MACE</strong> on, the globe covers the MACE map, and the native map stays underneath. MACE renders the map tiles, so the globe shows the same raster layers, styling and brightness as the native map. Turn a layer off in MACE and it disappears from the globe too.</p>
+    <figure>
+      <img src="img/globe-3d-overview.jpg" alt="Tilted 3D view of the Puget Sound mission area showing FM transmitters, receivers, a TDOA solution, two orbits and a waypoint route over MACE imagery">
+      <figcaption>The globe, tilted. Icons, labels, data links and routes keep their MACE colors and sizes.</figcaption>
+    </figure>
+  </div>
+  <div class="unit">
+    <h3>What each setting shows</h3>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Setting</th><th class="long">What you see</th></tr></thead>
+        <tbody>
+          <tr><td>MACE map</td><td class="long">MACE renders each tile on demand. When layers change, the globe refreshes them, at most every two seconds. Natural Earth fills any area MACE has nothing to draw. MACE vector layers such as roads and buildings aren't included yet.</td></tr>
+          <tr><td>MACE overlays</td><td class="long">Platform icons, labels, waypoints, routes, range rings, data links, aggregate connections, Map Editor and ACO drawings, and MRT coverage graphics. The globe reads them twice a second from the visible MACE layers. Aircraft and waypoints sit at their MSL altitude. Ground features follow the terrain.</td></tr>
+          <tr><td>MACE terrain</td><td class="long">Elevation comes from the MACE GIS sources. Zoom in to see relief. Where no source covers an area, the globe stays flat at 0 m. To pick up a source that loaded later, turn terrain off and on again.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note prose"><strong>Built-in symbols</strong>When MACE overlays are off, the globe draws its own MIL-STD-2525C symbols with name and MSL altitude labels, so platforms are still visible. Zoom in to see names.</div>
+  </div>
+</section>
+
+<section id="camera" class="sheet" aria-labelledby="h-camera">
+  <div class="sec-head"><span class="n">4</span><h2 id="h-camera">Move the camera</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <h3>On-map controls</h3>
+    <div class="pair">
+      <figure class="small">
+        <img src="img/camera-controls.jpg" alt="Globe camera controls: zoom in, zoom out, drag mode, compass and fit mission buttons">
+        <figcaption>From the top: zoom in, zoom out, drag mode, compass, fit mission.</figcaption>
+      </figure>
+      <div class="prose">
+        <p>The control column sits at the top left of the globe. Zoom repeats while you hold the button. <strong class="ui">Drag mode</strong> switches a left-button or one-finger drag between moving the map and turning or tilting it. This helps on a trackpad. The compass needle points north. Click it to face north. Drag mode and the compass are greyed out in 2D.</p>
+        <p>To hide the column, clear <strong class="ui">Camera controls</strong> in the dropdown.</p>
+      </div>
+    </div>
+  </div>
+  <div class="unit">
+    <h3>Mouse and keyboard</h3>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Do this</th><th class="long">Result</th></tr></thead>
+        <tbody>
+          <tr><td>Left-drag</td><td class="long">Pan, or turn and tilt when drag mode is on</td></tr>
+          <tr><td>Mouse wheel or right-drag</td><td class="long">Zoom</td></tr>
+          <tr><td>Middle-drag, or <kbd>Shift</kbd> + right-drag</td><td class="long">Tilt and rotate (3D)</td></tr>
+          <tr><td><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd></td><td class="long">Pan, when the globe has keyboard focus (press <kbd>Shift</kbd>+<kbd>Tab</kbd> from the zoom-in button, since clicking empty ground clears the selection)</td></tr>
+          <tr><td><kbd>Shift</kbd> + arrows</td><td class="long">Tilt and turn</td></tr>
+          <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td class="long">Zoom in / out</td></tr>
+          <tr><td><kbd>N</kbd></td><td class="long">Face north</td></tr>
+          <tr><td><kbd>Tab</kbd>, then <kbd>Enter</kbd> or <kbd>Space</kbd></td><td class="long">Reach and press the control buttons from the keyboard</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="split" class="sheet" aria-labelledby="h-split">
+  <div class="sec-head"><span class="n">5</span><h2 id="h-split">Side by side and linked views</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <ol class="steps prose">
+      <li>With <strong class="ui">Attach to MACE</strong> on, choose <strong class="ui">Side by side</strong>. The native map moves to the left and the globe takes the right.</li>
+      <li>To resize the panes, drag the narrow divider (highlighted below). You can also focus it and press <kbd>←</kbd> or <kbd>→</kbd>.</li>
+      <li>Choose <strong class="ui">Link views</strong>. The globe jumps to the MACE view. From then on, panning or zooming either map moves the other.</li>
+    </ol>
+    <figure>
+      <img src="img/side-by-side-linked.jpg" alt="Side by side layout: native MACE 2D map on the left, linked 3D globe on the right, with the divider highlighted">
+      <figcaption>Side by side with Link views. Both panes center on the same ground point at a similar scale. Tilt and heading stay local to the globe.</figcaption>
+    </figure>
+  </div>
+  <div class="unit">
+    <h3>How linking behaves</h3>
+    <p class="prose">Linking matches the ground point at the center of the view and the approximate scale. Terrain, pane size and projection can make the visible areas differ a little. If the globe's center points at the sky, updates to MACE pause until ground is visible there again. While linked, <strong class="ui">Fit mission</strong> and <strong class="ui">World view</strong> move the native map too. Clear <strong class="ui">Side by side</strong> to give the globe the whole map area without reopening it. Linking also works with the globe full-size or floating.</p>
+  </div>
+</section>
+
+<section id="flat" class="sheet" aria-labelledby="h-flat">
+  <div class="sec-head"><span class="n">6</span><h2 id="h-flat">2D view</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <p class="prose">Choose <strong class="ui">2D view</strong> to render the globe pane as a flat map with the same MACE imagery and overlays. This only changes the globe pane. The native map is unaffected. Choose <strong class="ui">3D view</strong> to return.</p>
+    <figure>
+      <img src="img/side-by-side-2d.jpg" alt="Side by side layout with the globe pane in 2D, showing the same overlays as the native map">
+      <figcaption>The globe pane in 2D, still linked. The turn and compass buttons are greyed out.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="floating" class="sheet" aria-labelledby="h-floating">
+  <div class="sec-head"><span class="n">7</span><h2 id="h-floating">Floating window</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <p class="prose">Clear <strong class="ui">Attach to MACE</strong> to open the globe in its own <strong class="ui">MACE Globe</strong> window, which you can move to a second monitor. The native map stays fully visible. Switching between attached and floating recreates the view and resets the camera, but keeps your settings. The floating window doesn't update the MACE status-bar read-out. Selection, the right-click menu and drag gestures work only when the globe is attached.</p>
+    <figure>
+      <img src="img/floating-window.jpg" alt="The MACE Globe floating window over the MACE main window">
+      <figcaption>The floating MACE Globe window over the MACE main window.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="menu" class="sheet" aria-labelledby="h-menu">
+  <div class="sec-head"><span class="n">8</span><h2 id="h-menu">Right-click menu</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <p class="prose">With the globe attached, right-click it, or Alt-click it, or press <kbd>Shift</kbd>+<kbd>F10</kbd>. This opens the native MACE menu for that spot or platform, with globe-only items grouped under <strong class="ui">MACE Globe</strong> at the bottom. The native items behave exactly as they do on the 2D map. MACE runs them with its own permissions and confirmations. Right-drag still zooms.</p>
+    <figure class="small">
+      <img src="img/context-menu.jpg" alt="MACE right-click menu on the globe with the MACE Globe submenu open">
+      <figcaption>The native menu (Map, Copy Location, Create and others) with the MACE Globe submenu open.</figcaption>
+    </figure>
+  </div>
+  <div class="unit">
+    <h3>MACE Globe submenu</h3>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Item</th><th class="long">Use</th></tr></thead>
+        <tbody>
+          <tr><td>Add selected platform</td><td class="long">Start click placement (see section 11)</td></tr>
+          <tr><td>Selected platforms (n)</td><td class="long">Zoom to selection, or clear it</td></tr>
+          <tr><td>View</td><td class="long">3D, 2D, Fit mission, World view</td></tr>
+          <tr><td>Map layers</td><td class="long">MACE map, terrain, overlays</td></tr>
+          <tr><td>Side by side, Link views</td><td class="long">Same toggles as the ribbon</td></tr>
+          <tr><td>Camera controls</td><td class="long">Show or hide the control column</td></tr>
+          <tr><td>Return to MACE map</td><td class="long">Close the globe and go back to the 2D tools</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="unit">
+    <h3>On the native map</h3>
+    <p class="prose">The native MACE map menu also gets an <strong class="ui">Open MACE Globe attached to MACE</strong> item, and a <strong class="ui">MACE Globe</strong> submenu with <strong class="ui">Side by side</strong> and <strong class="ui">Link views</strong>. If a selection changes while a menu is open, close it and reopen it. For tools that need further 2D clicks, such as waypoint placement or viewer follow, use <strong class="ui">Return to MACE map</strong>.</p>
+  </div>
+</section>
+
+<section id="select" class="sheet" aria-labelledby="h-select">
+  <div class="sec-head"><span class="n">9</span><h2 id="h-select">Select platforms</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="table-scroll prose">
+    <table>
+      <thead><tr><th>Do this on the attached globe</th><th class="long">Result in MACE</th></tr></thead>
+      <tbody>
+        <tr><td>Click a platform</td><td class="long">Selects it</td></tr>
+        <tr><td><kbd>Shift</kbd> + click</td><td class="long">Adds or removes it</td></tr>
+        <tr><td><kbd>Shift</kbd> + drag a box</td><td class="long">Selects the platforms inside</td></tr>
+        <tr><td>Click empty ground, or <kbd>Esc</kbd></td><td class="long">Clears the selection</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="prose">The globe changes the same selection the native map uses, with the native MACE highlight. Right-clicking a selected platform keeps the group. Selection covers the current snapshot of up to 500 platforms. Overlapping icons can be ambiguous.</p>
+</section>
+
+<section id="move" class="sheet" aria-labelledby="h-move">
+  <div class="sec-head"><span class="n">10</span><h2 id="h-move">Move platforms and waypoints</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <ol class="steps prose">
+    <li>With the globe attached and <strong class="ui">MACE overlays</strong> on, hold <kbd>Ctrl</kbd> and left-drag a platform icon or waypoint node.</li>
+    <li>A translucent copy follows the pointer. For platforms, a light blue line shows the distance in nautical miles and the initial bearing in degrees true.</li>
+    <li>Release over terrain while still holding <kbd>Ctrl</kbd>. MACE then applies the move through the icon's own drag handler, with its usual altitude rules, prompts and restrictions.</li>
+  </ol>
+  <p class="prose">To cancel, release <kbd>Ctrl</kbd> first, press <kbd>Esc</kbd>, or release off the globe. Exit placement and other map tools before moving an icon.</p>
+  <p class="prose aside">No screenshot: this action changes the mission.</p>
+</section>
+
+<section id="place" class="sheet" aria-labelledby="h-place">
+  <div class="sec-head"><span class="n">11</span><h2 id="h-place">Place from Mission Builder</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <h3>Drag and drop</h3>
+    <p class="prose">With the globe attached, drag a Mission Builder catalog entry onto visible terrain.</p>
+  </div>
+  <div class="unit">
+    <h3>Click placement</h3>
+    <ol class="steps prose">
+      <li>Select a catalog entry in Mission Builder.</li>
+      <li>Choose <strong class="ui">Add selected platform</strong> from the dropdown or the <strong class="ui">MACE Globe</strong> right-click submenu.</li>
+      <li>When the crosshair appears, click visible terrain.</li>
+    </ol>
+    <p class="prose">To stop, right-click, Alt-click or press <kbd>Esc</kbd>. Clicking outside the globe also ends placement. MACE's own drop handler or placement tool does the work, and host preferences decide whether placement repeats.</p>
+  </div>
+  <p class="prose aside">No screenshot: this action changes the mission.</p>
+</section>
+
+<section id="readout" class="sheet" aria-labelledby="h-readout">
+  <div class="sec-head"><span class="n">12</span><h2 id="h-readout">Cursor read-out</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="unit">
+    <p class="prose">With the globe attached, moving the pointer over it updates the MACE status bar, just as the native map does. MACE formats the position, elevation and terrain source, so units and coordinate format match your MACE settings. The last value stays when the pointer leaves the globe.</p>
+    <figure>
+      <img src="img/status-readout.jpg" alt="MACE status bar showing Position, Time and Elevation with ARMOR as the terrain source">
+      <figcaption>The MACE status bar, fed from the globe while the pointer was over Mount Rainier's slopes.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="graphics" class="sheet" aria-labelledby="h-graphics">
+  <div class="sec-head"><span class="n">13</span><h2 id="h-graphics">Beams, drawings and MRT graphics</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <p class="prose">These appear automatically with <strong class="ui">MACE overlays</strong> on, whenever MACE shows them on its own map.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Feature</th><th class="long">How to see it</th></tr></thead>
+      <tbody>
+        <tr><td>Emission beams</td><td class="long">With 3D view and MACE overlays on, visible MACE emissions become translucent 3D beams that turn with the latest reported angle. Circular indicators become domes. Beams are clipped where a ridge blocks them. This is a visual approximation, not a propagation model.</td></tr>
+        <tr><td>Map Editor and ACO drawings</td><td class="long">Corridors, orbits, rectangles, ellipses, sectors and lines appear with their altitude bands as upper and lower boundaries joined by side walls. Without a band they follow the terrain. Read-only.</td></tr>
+        <tr><td>MRT coverage</td><td class="long">Show the plot in the Mission Rehearsal Tool. Published coverage and mask images are draped over the map with the MACE opacity. Nothing is recalculated.</td></tr>
+        <tr><td>Range rings</td><td class="long">Follow the terrain. A ring matching a gun's maximum engagement range is dotted.</td></tr>
+        <tr><td>Data links and aggregates</td><td class="long">Drawn in the MACE colors. Ground links follow the terrain. These lines don't indicate radio line of sight.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="status" class="sheet" aria-labelledby="h-status">
+  <div class="sec-head"><span class="n">14</span><h2 id="h-status">Verification status and limits</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <p class="prose"><span class="pill ok">Operator</span> means the operator reported it working in MACE. The last three rows were reported on December 22, 2026. <span class="pill host">Observed</span> means it was seen working in the host while these screenshots were taken on December 21, 2026. Those captures only opened views and menus. No menu items were run and nothing in the mission changed.</p>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Feature</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Ribbon button and dropdown</td><td><span class="pill ok">Operator</span> <span class="pill host">Observed</span></td></tr>
+        <tr><td>Attached globe, resizing, 2D switch, floating and re-attaching</td><td><span class="pill ok">Operator</span> <span class="pill host">Observed</span></td></tr>
+        <tr><td>MACE map draped on the globe</td><td><span class="pill ok">Operator</span> <span class="pill host">Observed</span></td></tr>
+        <tr><td>Live platform updates</td><td><span class="pill ok">Operator</span></td></tr>
+        <tr><td>Camera controls, cursor read-out, menus over the globe</td><td><span class="pill ok">Operator</span></td></tr>
+        <tr><td>Side by side and Link views</td><td><span class="pill host">Observed</span></td></tr>
+        <tr><td>MACE overlays and terrain with a populated mission</td><td><span class="pill host">Observed</span></td></tr>
+        <tr><td>Native right-click menu and MACE Globe submenu</td><td><span class="pill host">Observed (menus opened only)</span></td></tr>
+        <tr><td>Ctrl-drag moves of platforms and waypoints</td><td><span class="pill ok">Operator</span></td></tr>
+        <tr><td>Mission Builder drag-and-drop and click placement</td><td><span class="pill ok">Operator</span></td></tr>
+        <tr><td>Emission beams</td><td><span class="pill ok">Operator</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="unit">
+    <h3>Limits to know</h3>
+    <ul class="prose">
+      <li>Up to 500 platforms per snapshot, 4000 overlay shapes per frame and 128 beams.</li>
+      <li>Not yet mirrored: MACE vector layers, custom-drawn shapes, screen-anchored items such as the scale bar, hover labels, fill patterns and arrowheads.</li>
+      <li>Several features rely on internal MACE 2026 types. After a MACE update, check the map drape, overlays, menus and the read-out.</li>
+      <li>The globe keeps mission data in memory only. It doesn't save history, export data, or log identifiers or coordinates. Its state clears when you disconnect, reset or close.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="trouble" class="sheet" aria-labelledby="h-trouble">
+  <div class="sec-head"><span class="n">15</span><h2 id="h-trouble">Troubleshooting and removal</h2><a class="to-toc" href="#contents">Contents ↑</a></div>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Symptom</th><th class="long">Try this</th></tr></thead>
+      <tbody>
+        <tr><td>No Globe Plugin button</td><td class="long">Check that <code>MaceGlobePlugIn.dll</code> is directly in the Plugins folder and enabled in the user plug-in settings, then restart MACE.</td></tr>
+        <tr><td>Opens in a window titled "cannot attach…"</td><td class="long">MACE couldn't find a single visible map. Click the MACE ribbon, then reopen the globe.</td></tr>
+        <tr><td>One-line message under the globe</td><td class="long">WebView2 failed to start, the mission is unavailable, or no MACE map tiles loaded. Check WebView2 and the MACE map layers.</td></tr>
+        <tr><td>Terrain is flat</td><td class="long">Enable an elevation source such as ARMOR, zoom in, then toggle <strong class="ui">MACE terrain</strong> off and on.</td></tr>
+        <tr><td>Build script didn't install</td><td class="long">MACE was running. Close it and run the script again. The staged build in <code>compiled</code> is ready either way.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="unit">
+    <h3>Remove or roll back</h3>
+    <ol class="steps prose">
+      <li>Disable MaceGlobePlugIn in the MACE plug-in settings and exit MACE.</li>
+      <li>From <span class="path">C:\Users\Public\Documents\MACE\Plugins</span>, delete only <code>MaceGlobePlugIn.dll</code> and the <code>MaceGlobe</code> folder.</li>
+    </ol>
+  </div>
+  <p class="credit">Cesium, Natural Earth II, milsymbol and WebView2 licenses ship in <code>MaceGlobe\notices</code>.</p>
+</section>
+
+</div>
+</body>
+</html>

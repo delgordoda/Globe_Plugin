@@ -3,7 +3,7 @@ using BSI.MACE.PlugInNS;
 namespace MaceGlobe;
 
 // MACE accepts a plug-in-owned tree. Native actions are reachable only through its ItemInvoked event.
-internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Action<string> camera, Action originalMap, Action armCatalog, Func<BSI.MapEngine.Controls.TiledMapControl.TiledMapControl?> viewer) : IDisposable
+internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Action<string> camera, Action originalMap, Action armCatalog, Func<bool> split, Action toggleSplit, Func<BSI.MapEngine.Controls.TiledMapControl.TiledMapControl?> viewer) : IDisposable
 {
     private IMapMenuSession? session;
     private NativeMenu? activeTree;
@@ -45,6 +45,8 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
                             Leaf("map", "MACE map", options.Map), Leaf("terrain", "MACE terrain", options.Terrain),
                             Leaf("overlays", "MACE overlays", options.Overlays)
                         ] },
+                        Leaf("split", "Side by side", split()),
+                        Leaf("link", "Link views", options.Linked),
                         Leaf("controls", "Camera controls", options.Pad),
                         Leaf("original", "Return to MACE map")
                     ] }
@@ -87,6 +89,8 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
             case "map": options.ToggleMap(); break;
             case "terrain": options.ToggleTerrain(); break;
             case "overlays": options.ToggleOverlays(); break;
+            case "split": toggleSplit(); break;
+            case "link": options.ToggleLink(); break;
             case "controls": options.TogglePad(); break;
         }
     }

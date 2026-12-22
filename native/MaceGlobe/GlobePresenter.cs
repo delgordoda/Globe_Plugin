@@ -66,12 +66,25 @@ internal sealed class GlobePresenter : IDisposable
         if (disposed || menuContributors.Count != 0) return;
         void Contribute(IMapMenuOpeningContext context)
         {
-            if (disposed || target != null || context.WindowId != "mainwindow") return;
-            context.AddItems([new MapMenuItem { Id = "MaceGlobe.Primary", Label = "Open MACE Globe attached to MACE" }],
-                id => Dispatcher.UIThread.Post(() =>
+            if (disposed || NativeMenu.Reading || context.WindowId != "mainwindow") return;
+            List<MapMenuItem> items = [];
+            if (target == null)
+                items.Add(new() { Id = "MaceGlobe.Primary", Label = "Open MACE Globe attached to MACE" });
+            // Beside an open globe, the native map offers the same layout and link toggles.
+            List<MapMenuItem> views = [];
+            if (target != null) views.Add(new() { Id = "MaceGlobe.Split", Label = "Side by side", IsChecked = Split });
+            if (surface != null) views.Add(new() { Id = "MaceGlobe.Link", Label = "Link views", IsChecked = Options.Linked });
+            if (views.Count > 0) items.Add(new() { Id = "MaceGlobe.Views", Label = "MACE Globe", Children = views });
+            context.AddItems(items, id => Dispatcher.UIThread.Post(() =>
+            {
+                if (disposed) return;
+                switch (id)
                 {
-                    if (!disposed && id == "MaceGlobe.Primary" && target == null) Present(true);
-                }));
+                    case "MaceGlobe.Primary" when target == null: Present(true); break;
+                    case "MaceGlobe.Split" when target != null: ToggleSplit(); break;
+                    case "MaceGlobe.Link" when surface != null: Options.ToggleLink(); break;
+                }
+            }));
         }
         try
         {
@@ -177,6 +190,9 @@ internal sealed class GlobePresenter : IDisposable
                 surface.BindCursor(mapRoot, () => Dispatcher.UIThread.Post(() =>
                 {
                     if (!disposed && surface == embedded) Close();
+                }), () => Split, () => Dispatcher.UIThread.Post(() =>
+                {
+                    if (!disposed && surface == embedded) ToggleSplit();
                 }));
                 layout = new GlobeLayout(map.MapControl ?? throw new InvalidOperationException("Missing map control"), surface, Split);
                 AdornerLayer.SetAdorner(map, layout);
