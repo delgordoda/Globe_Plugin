@@ -12,7 +12,7 @@ The original MACE Globe source code, documentation text and ribbon icon are lice
 
 CesiumJS bundles other libraries, images and data under their own licenses. [LICENSE-CesiumJS.md](LICENSE-CesiumJS.md) and [ThirdParty.json](compiled/MaceGlobe/notices/ThirdParty.json) list them. The bundled Natural Earth II base map is public domain data from [Natural Earth](https://www.naturalearthdata.com/).
 
-The same license texts ship with the plug-in in `MaceGlobe\notices`.
+These license texts and the MACE Globe license ship with the plug-in in `MaceGlobe\notices`.
 
 ## Battlespace Simulations material
 
