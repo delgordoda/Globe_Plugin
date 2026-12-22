@@ -2,6 +2,8 @@
 
 Windows x64 companion for the installed MACE 2026 build. See the [API review](docs/mace-2026-plugin-feasibility.md). This project uses the host Avalonia NativeWebView directly to avoid browser navigation controls. The managed WebView2 SDK wraps the existing native handle. Cesium supplies offline rendering and Natural Earth II without the ArcGIS browser shell.
 
+For an illustrated feature guide and how-to, including where the compiled files go, see [MACE Globe Guide](docs/guide/MACE-Globe-Guide.html) or its [PDF](docs/guide/MACE-Globe-Guide.pdf).
+
 From the repository root with .NET 10 SDK, Node 22.17 or later and npm installed, run
 
 ```powershell
