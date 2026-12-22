@@ -87,7 +87,7 @@ With **3D view** and **MACE overlays** enabled, visible MACE emissions appear as
 
 Circular emission and listening indicators become translucent spheres centered on the platform. The ground hides the buried part, so a surface emitter looks like a dome. This applies only to the emissions layer. Range rings, orbit circles and map drawings keep their original shapes.
 
-Directional beams use the main lobe of the 2D image, including its color, opacity and ground or screen size. The globe revolves that outline around a horizontal axis for visual depth. It samples the displayed terrain along the center and sides to clip the portion blocked by a ridge. This visual approximation can miss narrow features and depends on loaded terrain detail. Missing terrain uses the ellipsoid. It does not calculate signal propagation or detection range. The display is limited to 128 beams and depends on the MACE 2026 `entity-emissions` layer. Live playback still needs verification.
+Directional beams use the main lobe of the 2D image, including its color, opacity and ground or screen size. The globe revolves that outline around a horizontal axis for visual depth. It samples the displayed terrain along the center and sides to clip the portion blocked by a ridge. This visual approximation can miss narrow features and depends on loaded terrain detail. Missing terrain uses the ellipsoid. It does not calculate signal propagation or detection range. The display is limited to 128 beams and depends on the MACE 2026 `entity-emissions` layer. The operator reported on December 22, 2026 that live beam playback works.
 
 ## Symbols and heights
 
@@ -101,7 +101,7 @@ WebView2 uses an InPrivate session and a dedicated LocalAppData/MaceGlobe profil
 
 ## Verification
 
-MACE loaded the plug-in and displayed local Natural Earth imagery in both 2D and 3D. The operator manually verified live platform synchronization on December 20, 2026. The new symbols, terrain, altitude and load limits beyond the current preview remain unverified.
+MACE loaded the plug-in and displayed local Natural Earth imagery in both 2D and 3D. The operator manually verified live platform synchronization on December 20, 2026. On December 22, 2026 the operator also reported that Ctrl-drag moves, Mission Builder placement and emission beams work. The new symbols, terrain, altitude and load limits beyond the current preview remain unverified.
 
 See the [roadmap](docs/roadmap.md) for composition-based WebView2 rendering after core integration.
 
@@ -117,7 +117,7 @@ In Primary mode, drag a Mission Builder catalog entry onto visible terrain. A te
 
 For click placement, select a catalog entry, then choose **Add selected platform** from the **MACE Globe** submenu of the right-click menu or **View ? MACE Globe** dropdown. Click visible terrain when the crosshair appears. This option works independently of the host?s repeat-placement mode, which can arm after a successful drop. Right-click, Alt-click or press Escape to exit placement. The next right-click opens the normal menu. Clicking outside the globe, including the ribbon or settings, also ends placement and lets the clicked control respond. The globe passes the operator's gesture to MACE's existing drop handler or armed placement tool. Host preferences govern repeated placement. No platform definition or command comes from the embedded page.
 
-This integration uses MACE 2026 internal input handlers. Catalog drops require Avalonia to receive the drag over WebView2 and the underlying 2D map to represent the picked location. Drops that fail the coordinate round trip are ignored. Existing platform moves, files and group-template member drags are outside this handler. Live host verification is pending.
+This integration uses MACE 2026 internal input handlers. Catalog drops require Avalonia to receive the drag over WebView2 and the underlying 2D map to represent the picked location. Drops that fail the coordinate round trip are ignored. Existing platform moves, files and group-template member drags are outside this handler. The operator reported on December 22, 2026 that Mission Builder placement works.
 
 ## Engagement rings
 
@@ -127,4 +127,4 @@ MACE range rings follow the terrain and retain their original color and width. A
 
 With Primary mode and MACE overlays enabled, hold Ctrl and left-drag a platform icon or waypoint node. Release the mouse over terrain while still holding Ctrl. A translucent copy follows the pointer. Platform moves display a light blue line from the original position with WGS84 surface distance in nautical miles and initial bearing in degrees true. MACE receives the move only on release through the icon's native drag callbacks. MACE controls any altitude changes, prompts and restrictions. Releasing Ctrl early cancels the move. Plain left-drag uses the current camera mode, including over icons. Shift+right-drag tilts and rotates in 3D. Shift+left-drag remains box selection.
 
-Escape, loss of focus and releasing off the globe cancel the preview. Exit placement or other map tools before moving an icon. Waypoint nodes use direct icon hits. Platform moves use the projected MACE hit rectangles independently of visible icon pixels. The nearest eligible center wins when rectangles overlap. Only enabled handlers without extra drag constraints are eligible. Fallback symbols are display-only for dragging.
+Escape, loss of focus and releasing off the globe cancel the preview. Exit placement or other map tools before moving an icon. Waypoint nodes use direct icon hits. Platform moves use the projected MACE hit rectangles independently of visible icon pixels. The nearest eligible center wins when rectangles overlap. Only enabled handlers without extra drag constraints are eligible. Fallback symbols are display-only for dragging. The operator reported on December 22, 2026 that Ctrl-drag moves of platforms and waypoints work.
