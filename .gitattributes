@@ -1,0 +1,2 @@
+# Built output and bundled libraries. Keep them out of the language statistics.
+compiled/** linguist-generated linguist-vendored

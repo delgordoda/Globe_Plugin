@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement to MACE Globe
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Do not include classified, controlled or operational information.
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like MACE Globe to do?
+    validations:
+      required: true
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Before you submit
+      options:
+        - label: This request contains no classified, controlled or operational information.
+          required: true

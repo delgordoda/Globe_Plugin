@@ -1,0 +1,18 @@
+MACE Globe
+Copyright 2026 MACE Globe contributors
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This product includes third-party software:
+
+- CesiumJS, Copyright 2011-2026 CesiumJS Contributors, Apache License 2.0.
+  Its bundled components and data are listed in LICENSE-CesiumJS.md.
+- milsymbol, Copyright (c) 2017 Måns Beckman, MIT License.
+  See LICENSE-milsymbol.txt.
+- Microsoft Edge WebView2 SDK, Copyright (C) Microsoft Corporation,
+  BSD-style license. See LICENSE-WebView2.txt.
+
+Battlespace Simulations and MACE are registered trademarks of Battlespace
+Simulations, Inc. BSI documentation, and the MACE interface, icons and map
+imagery shown in screenshots, belong to their respective owners and are not
+licensed under the Apache License. See THIRD-PARTY-NOTICES.md.

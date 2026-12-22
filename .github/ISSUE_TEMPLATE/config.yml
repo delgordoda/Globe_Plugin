@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: MACE Globe guide
+    url: https://delgordoda.github.io/Globe_Plugin/
+    about: Installation, features and troubleshooting
+  - name: Report a security problem
+    url: https://github.com/delgordoda/Globe_Plugin/security/advisories/new
+    about: Report vulnerabilities privately
