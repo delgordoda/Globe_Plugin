@@ -278,6 +278,16 @@ function overlayControl(C, scene, changed) {
       l.pixelOffset = offset(s);
       return true;
     },
+    dot(s, item) {
+      const position = path(s.pts)[0];
+      if (!position) return false;
+      if (item.dot) labels.remove(item.dot);
+      item.dot = labels.add({position, text: "\u25cf", font: C.Math.clamp(s.size || 6, 2, 64) + "px Segoe UI",
+        horizontalOrigin: C.HorizontalOrigin.CENTER, verticalOrigin: C.VerticalOrigin.CENTER,
+        heightReference: draped(s) ? C.HeightReference.CLAMP_TO_TERRAIN : C.HeightReference.NONE,
+        fillColor: color(s.f) || color(s.c) || C.Color.WHITE});
+      return true;
+    },
     l(s, item) {
       const points = s.evaluation ? s.pts.map((v,i) => i%3 === 2 && Number.isFinite(v) ? v+1 : v) : s.pts;
       return outline(s, item, route(points));
@@ -300,6 +310,14 @@ function overlayControl(C, scene, changed) {
     },
   };
 
+  // Approximate MACE pixel intervals with Cesium's 16-bit repeating mask.
+  const patterns = {
+    Dash:     {dashLength: 12, dashPattern: 0x07ff},
+    Dot:      {dashLength:  4, dashPattern: 0x00ff},
+    DashDot:  {dashLength: 18, dashPattern: 0x187f},
+    LongDash: {dashLength: 24, dashPattern: 0x07ff},
+  };
+
   function outline(s, item, positions) {
     if (item.groundLine) { fills.remove(item.groundLine); item.groundLine = undefined; }
     const stroke = color(s.c);
@@ -311,8 +329,8 @@ function overlayControl(C, scene, changed) {
     if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
     const material = s.gun
       ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
-      : s.d
-      ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12})
+      : patterns[s.d]
+      ? C.Material.fromType("PolylineDash", {color: stroke, ...patterns[s.d]})
       : C.Material.fromType("Color", {color: stroke});
     const width = C.Math.clamp(Number(s.w) || 1, 1, 20);
     if (draped(s) && C.GroundPolylinePrimitive.isSupported(scene)) {
@@ -343,7 +361,8 @@ function overlayControl(C, scene, changed) {
       allowPicking: false,
       geometryInstances: new C.GeometryInstance({
         geometry: new C.PolygonGeometry({
-          polygonHierarchy: new C.PolygonHierarchy(positions.slice(0, -1)),
+          polygonHierarchy: new C.PolygonHierarchy(positions.slice(0, -1),
+            (s.holes || []).map(ring => new C.PolygonHierarchy(path(ring)))),
           perPositionHeight: !ground,
           vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
         }),
@@ -354,7 +373,31 @@ function overlayControl(C, scene, changed) {
     }));
   }
 
+  function band(s, item) {
+    if (item.bottom) { remove(item.bottom); item.bottom = undefined; }
+    if (item.wall) { fills.remove(item.wall); item.wall = undefined; }
+    if (!s.base || s.base.length !== s.pts.length || s.t === "dot") return;
+    const lower = {...s, pts: s.base, holes: s.baseHoles};
+    item.bottom = {};
+    draw[s.t](lower, item.bottom);
+    const tint = color(s.f) || color(s.c)?.withAlpha(.18);
+    if (!tint) return;
+    const heights = pts => pts.filter((_, i) => i % 3 === 2);
+    item.wall = fills.add(new C.Primitive({
+      geometryInstances: new C.GeometryInstance({
+        geometry: new C.WallGeometry({positions: path(s.pts), minimumHeights: heights(s.base),
+          maximumHeights: heights(s.pts), vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT}),
+        attributes: {color: C.ColorGeometryInstanceAttribute.fromColor(tint)}
+      }),
+      appearance: new C.PerInstanceColorAppearance({flat: true, translucent: true}),
+      allowPicking: false, asynchronous: false
+    }));
+  }
+
   function remove(item) {
+    if (item.dot) labels.remove(item.dot);
+    if (item.bottom) remove(item.bottom);
+    if (item.wall) fills.remove(item.wall);
     animated.delete(item);
     if (item.connection) connectionsChanged = true;
     if (item.raster) scene.imageryLayers.remove(item.raster, true);
@@ -431,7 +474,7 @@ function overlayControl(C, scene, changed) {
         if (item && item.type !== s.t) { remove(item); item = undefined; }
         item ??= {type: s.t};
         let drawn = false;
-        try { drawn = draw[s.t](s, item); } catch {}
+        try { drawn = draw[s.t](s, item); if (drawn && (s.base || item.bottom)) band(s, item); } catch {}
         if (!drawn) { remove(item); items.delete(s.id); continue; }
         // An icon whose image has not arrived yet is retried on the next frame.
         item.signature = signature;

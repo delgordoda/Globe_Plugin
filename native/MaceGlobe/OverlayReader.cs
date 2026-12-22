@@ -1,3 +1,6 @@
+using BSI.MapEngine.Controls.TiledMapControl.Overlay;
+using BSI.MapEngine.Controls.TiledMapControl.Shapes.Geometry;
+using Nts = NetTopologySuite.Geometries;
 using Avalonia.VisualTree;
 using BSI.MapEngine.Controls.TiledMapControl;
 using BSI.MapEngine.Controls.TiledMapControl.Shapes;
@@ -124,7 +127,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         if (stroke is not { Enabled: true }) return;
         w.WriteString("c", Css(stroke.Color));
         w.WriteNumber("w", Math.Clamp(stroke.Width, 0.5f, 20f));
-        if (!solid && stroke.DashPattern is { Length: > 1 }) w.WriteBoolean("d", true);
+        // MACE retains dash intervals even when the active pattern is solid.
+        if (!solid && stroke.Pattern != StrokePatternStyle.Solid)
+            w.WriteString("d", stroke.Pattern.ToString());
     }
 
     private static void Fill(Utf8JsonWriter w, FillStyle? fill)
@@ -171,20 +176,35 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             images.WriteStartObject();
             w.WriteStartArray();
             var count = 0;
-            foreach (var layer in store.Layers.OrderBy(l => l.ZOrder))
+            var local = (map as IOverlayViewer)?.LocalStore;
+            foreach (var source in new[] { local, store }.Distinct())
             {
-                if (!layer.IsVisible || (three && layer.Name == BeamReader.Layer)) continue;
-                foreach (var shape in layer.Shapes)
+                if (source is not { IsDisposed: false }) continue;
+                foreach (var layer in source.Layers.OrderBy(l => l.ZOrder))
                 {
-                    if (count >= MaxShapes) break;
-                    try
+                    if (!layer.IsVisible || (three && layer.Name == BeamReader.Layer)) continue;
+                    foreach (var shape in layer.Shapes)
                     {
-                        if (!shape.IsVisible) continue;
-                        Drag?.CollectChip(shape, heights, moves);
-                        if (shape.IsViewportAnchored || !shape.HasSaneGeometry) continue;
-                        if (Write(w, images, shape, layer.Name, heights, ref added)) count++;
+                        if (count >= MaxShapes) break;
+                        try
+                        {
+                            if (!shape.IsVisible) continue;
+                            var editor = shape is MapCorridorShape or MapOrbitShape or MapRectangleShape or MapEllipseShape
+                                or MapArcShape or MapMultiPolylineShape or MapMultiPointShape or MapSectorShape;
+                            var standard = shape is MapPolygonShape or MapPolylineShape or MapCircleShape;
+                            if (source != store && !editor && !standard) continue;
+                            if (source == store) Drag?.CollectChip(shape, heights, moves);
+                            if (shape.IsViewportAnchored || !shape.HasSaneGeometry) continue;
+                            if ((editor || (standard && (source != store || shape.LowerAltitude != 0 || shape.UpperAltitude != 0)))
+                                && !CoverageRaster.IsGround(layer.Name, shape.Name))
+                            {
+                                var written = Drawing(w, shape, heights, MaxShapes - count);
+                                if (written > 0) { count += written; continue; }
+                            }
+                            if (Write(w, images, shape, layer.Name, heights, ref added)) count++;
+                        }
+                        catch { /* Skip a shape that changes or is disposed mid-read. */ }
                     }
-                    catch { /* Skip a shape that changes or is disposed mid-read. */ }
                 }
             }
             w.WriteEndArray();
@@ -197,6 +217,151 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             ? $"{{\"overlay\":{{\"moves\":{dragTargets},\"s\":{shapes}}}}}"
             : $"{{\"overlay\":{{\"images\":{Encoding.UTF8.GetString(imagesBuffer.GetBuffer(), 0, (int)imagesBuffer.Length)},\"moves\":{dragTargets},\"s\":{shapes}}}}}";
         return added > 0 ? (last = message) : Unchanged(message);
+    }
+
+    private readonly MapShapeGeometryContext geometry = new();
+
+    private int Drawing(Utf8JsonWriter w, MapShape shape, OverlayHeights heights, int budget)
+    {
+        (StrokeStyle? stroke, FillStyle? fill) = shape switch
+        {
+            MapCorridorShape s => (s.StrokeStyle, s.FillStyle),
+            MapOrbitShape s => (s.StrokeStyle, s.FillStyle),
+            MapRectangleShape s => (s.StrokeStyle, s.FillStyle),
+            MapEllipseShape s => (s.StrokeStyle, s.FillStyle),
+            MapSectorShape s => (s.StrokeStyle, s.FillStyle),
+            MapPolygonShape s => (s.StrokeStyle, s.FillStyle),
+            MapCircleShape s => (s.StrokeStyle, s.FillStyle),
+            MapMultiPointShape s => (s.StrokeStyle, s.FillStyle),
+            MapArcShape s => (s.StrokeStyle, null),
+            MapMultiPolylineShape s => (s.StrokeStyle, null),
+            MapPolylineShape s => (s.StrokeStyle, null),
+            _ => (null, null)
+        };
+        var count = 0;
+        var band = shape.LowerAltitude != 0 || shape.UpperAltitude != 0;
+        double? Limit(Geographic p, double meters, MapAltitudeDatum datum)
+        {
+            if (!double.IsFinite(meters) || Math.Abs(meters) > 152400) return null;
+            return datum switch
+            {
+                MapAltitudeDatum.GroundLevel => heights.Ground(p.Latitude, p.Longitude),
+                MapAltitudeDatum.Agl => heights.Ground(p.Latitude, p.Longitude) + meters,
+                MapAltitudeDatum.Msl or MapAltitudeDatum.FlightLevel =>
+                    OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, meters),
+                _ => null
+            };
+        }
+
+        // Buffering a centerline can discard its Z. Recover it along the nearest segment.
+        var axis = shape switch
+        {
+            MapCorridorShape c => c.Points.Take(MaxPoints).ToArray(),
+            MapOrbitShape o => new[] { o.Point1, o.Point2 },
+            _ => []
+        };
+        var useAxis = !band && axis.Length >= 2 && axis.Any(p => p.Altitude != 0);
+        double AxisHeight(Geographic p)
+        {
+            var scale = Math.Cos(p.Latitude * Math.PI / 180);
+            double best = double.PositiveInfinity, z = 0;
+            for (int i = 1; i < axis.Length; i++)
+            {
+                var a = axis[i - 1];
+                var b = axis[i];
+                var x = Math.IEEERemainder(p.Longitude - a.Longitude, 360) * scale;
+                var y = p.Latitude - a.Latitude;
+                var dx = Math.IEEERemainder(b.Longitude - a.Longitude, 360) * scale;
+                var dy = b.Latitude - a.Latitude;
+                var t = Math.Clamp((x * dx + y * dy) / Math.Max(1e-24, dx * dx + dy * dy), 0, 1);
+                x -= t * dx;
+                y -= t * dy;
+                if (x * x + y * y >= best) continue;
+                best = x * x + y * y;
+                z = a.Altitude + t * (b.Altitude - a.Altitude);
+            }
+            return z;
+        }
+
+        void Part(Geographic[] points, string type, StrokeStyle? edge, Nts.Polygon? polygon = null)
+        {
+            if (count >= budget || points.Length < (type == "p" ? 4 : type == "l" ? 2 : 1)
+                || points.Any(p => !Valid(p))) return;
+            var elevated = points.Any(p => double.IsFinite(p.Altitude) && p.Altitude != 0);
+            var step = Math.Max(1, (points.Length + MaxPoints - 2) / (MaxPoints - 1));
+            var samples = points.Where((_, i) => i % step == 0 || i == points.Length - 1).ToArray();
+            var low = samples.Select(p => band ? Limit(p, shape.LowerAltitude, shape.LowerAltitudeDatum)
+                : useAxis && polygon != null ? OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, AxisHeight(p))
+                : elevated ? OverlayHeights.ToEllipsoid(p.Latitude, p.Longitude, p.Altitude) : null).ToArray();
+            var high = samples.Select(p => band ? Limit(p, shape.UpperAltitude, shape.UpperAltitudeDatum) : null).ToArray();
+            var top = high.All(z => z.HasValue);
+            var bottom = low.All(z => z.HasValue);
+            void Path(string name, double?[] values)
+            {
+                w.WriteStartArray(name);
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    w.WriteNumberValue(samples[i].Latitude);
+                    w.WriteNumberValue(samples[i].Longitude);
+                    if (values[i] is double z) w.WriteNumberValue(z);
+                    else w.WriteNullValue();
+                }
+                w.WriteEndArray();
+            }
+            var holes = polygon?.InteriorRings.Select(r => r.Coordinates.Select(geometry.ToGeographic).ToArray()).ToArray();
+            w.WriteStartObject();
+            w.WriteString("id", $"{shape.Id}:drawing:{count++}");
+            w.WriteString("t", type);
+            Path("pts", top ? high : bottom ? low : new double?[samples.Length]);
+            if (top && bottom && !low.SequenceEqual(high)) Path("base", low);
+            if (holes is { Length: > 0 })
+            {
+                void Rings(string key, bool upper)
+                {
+                    w.WriteStartArray(key);
+                    foreach (var ring in holes)
+                    {
+                        w.WriteStartArray();
+                        foreach (var p in ring.Take(MaxPoints))
+                        {
+                            w.WriteNumberValue(p.Latitude);
+                            w.WriteNumberValue(p.Longitude);
+                            var z = upper ? Limit(p, shape.UpperAltitude, shape.UpperAltitudeDatum)
+                                : bottom && band ? Limit(p, shape.LowerAltitude, shape.LowerAltitudeDatum) : null;
+                            w.WriteNumberValue(z ?? 0);
+                        }
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndArray();
+                }
+                Rings("holes", top);
+                if (top && bottom) Rings("baseHoles", false);
+            }
+            Stroke(w, edge);
+            if (type != "l") Fill(w, fill);
+            if (shape is MapMultiPointShape markers) w.WriteNumber("size", markers.PointSize);
+            w.WriteEndObject();
+            if (holes != null)
+                foreach (var ring in holes) Part(ring, "l", edge);
+        }
+
+        void Visit(Nts.Geometry g)
+        {
+            if (g.IsEmpty || count >= budget) return;
+            if (g is Nts.GeometryCollection parts)
+            {
+                foreach (var child in parts.Geometries) Visit(child);
+                return;
+            }
+            var polygon = g as Nts.Polygon;
+            var coords = polygon?.ExteriorRing.Coordinates ?? g.Coordinates;
+            Part(coords.Select(c => geometry.ToGeographic(c)).ToArray(),
+                polygon != null ? "p" : g is Nts.Point ? "dot" : "l", stroke, polygon);
+        }
+        if (MapShapeGeometryConverter.Convert(shape, geometry) is { } result) Visit(result);
+        if (shape is MapCorridorShape { ShowCenterline: true } corridor)
+            Part(corridor.Points.ToArray(), "l", corridor.CenterlineStroke);
+        return count;
     }
 
     private static readonly System.Reflection.FieldInfo? Frames = typeof(AnimatedSpriteMapShape)
@@ -347,7 +512,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 return true;
             }
             case MapPolylineShape connection when IsAggregateConnection(layerName) || IsAggregateConnection(connection.Name)
-                || (connection.StrokeStyle is { DashPattern.Length: > 1 } style &&
+                || (connection.StrokeStyle is { Pattern: not StrokePatternStyle.Solid } style &&
                     style.Color == SKColors.BlanchedAlmond && connection.Points.Count == 2 &&
                     !connection.Interactable):
             {

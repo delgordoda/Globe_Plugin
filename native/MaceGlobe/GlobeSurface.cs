@@ -122,12 +122,12 @@ internal sealed class GlobeSurface : UserControl, IDisposable
     }
 
     private readonly Func<TiledMapControl?> viewer;
-    internal void BindCursor(TopLevel root, Action originalMap)
+    internal void BindCursor(TopLevel root, Action originalMap, Func<bool> split, Action toggleSplit)
     {
         cursor.Bind(root);
         overlays.Drag = new GlobeDrag(root);
         placement = new(root, view, PlacementPage, () => host.Mission, text => host.DisplayNotification("MACE Globe", text));
-        menu = new GlobeMenu(host, options, Act, originalMap, ArmCatalog, viewer);
+        menu = new GlobeMenu(host, options, Act, originalMap, ArmCatalog, split, toggleSplit, viewer);
     }
 
     public GlobeSurface(IMACEPlugInHost host, GlobeOptions options, Func<TiledMapControl?> mapControl)

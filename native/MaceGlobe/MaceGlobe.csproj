@@ -9,7 +9,7 @@
     <Cesium>node_modules\cesium</Cesium>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="$(MaceDir)\BSI-MapEngine-Lib.dll;$(MaceDir)\BSILib.dll;$(MaceDir)\BSI-Avalonia-Lib.dll;$(MaceDir)\SimulationLibrary.dll;$(MaceDir)\SignalGenerator.dll;$(MaceDir)\Avalonia.Base.dll;$(MaceDir)\Avalonia.Controls.dll;$(MaceDir)\Avalonia.Controls.WebView.dll;$(MaceDir)\SkiaSharp.dll;$(MaceDir)\CommunityToolkit.Mvvm.dll" Private="false" />
+    <Reference Include="$(MaceDir)\NetTopologySuite.dll;$(MaceDir)\BSI-MapEngine-Lib.dll;$(MaceDir)\BSILib.dll;$(MaceDir)\BSI-Avalonia-Lib.dll;$(MaceDir)\SimulationLibrary.dll;$(MaceDir)\SignalGenerator.dll;$(MaceDir)\Avalonia.Base.dll;$(MaceDir)\Avalonia.Controls.dll;$(MaceDir)\Avalonia.Controls.WebView.dll;$(MaceDir)\SkiaSharp.dll;$(MaceDir)\CommunityToolkit.Mvvm.dll" Private="false" />
     <Content Include="node_modules\milsymbol\dist\milsymbol.js" Link="www\milsymbol.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="node_modules\milsymbol\LICENSE" Link="notices\milsymbol-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="RibbonIcon.svg" LogicalName="MaceGlobe.RibbonIcon.svg" />
