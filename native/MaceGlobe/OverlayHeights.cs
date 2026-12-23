@@ -60,6 +60,68 @@ internal sealed class OverlayHeights(IMission mission)
     }
 
     private readonly List<(double lat, double lon, double radius, double msl)> orbits = [];
+    private readonly Dictionary<object, int> handleOwners = new(ReferenceEqualityComparer.Instance);
+    private const System.Reflection.BindingFlags TagFlags = System.Reflection.BindingFlags.Instance |
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+    // The screen shapes share a native platform reference. Resolve it at the
+    // center, before the offset controls are read, regardless of drawing order.
+    public int HandleOrbit(object? tag)
+    {
+        if (tag?.GetType().FullName != "RW_ACE.MapOverlay.Sources.Loiter.LoiterHandleTag") return -1;
+        var owner = tag.GetType().GetProperty("Platform", TagFlags)?.GetValue(tag);
+        return owner == null ? -1 : handleOwners.GetValueOrDefault(owner, -1);
+    }
+
+    public void AddCenter(object? tag, BSI.SimulationLibrary.Formulas.Geographic center)
+    {
+        if (tag?.GetType().FullName != "RW_ACE.MapOverlay.Sources.Loiter.LoiterHandleTag") return;
+        if (tag.GetType().GetProperty("Role", TagFlags)?.GetValue(tag)?.ToString() != "HandleCenter" ||
+            tag.GetType().GetProperty("Platform", TagFlags)?.GetValue(tag) is not { } owner) return;
+        bool Matches((double lat, double lon, double radius, double msl) o) =>
+            Distance(center.Latitude, center.Longitude, o.lat, o.lon) < 2;
+        var index = orbits.FindIndex(Matches);
+        if (index >= 0 && orbits.FindLastIndex(Matches) == index) handleOwners[owner] = index;
+    }
+
+    // Only for MACE's live loiter layer. Figure eights have two lobes about
+    // the center, while racetracks have an arc about the first endpoint.
+    public int LiveOrbit(BSI.SimulationLibrary.Formulas.Geographic[] points)
+    {
+        var best = -1;
+        var bestHits = 0;
+        var bestError = double.PositiveInfinity;
+        for (var i = 0; i < orbits.Count; i++)
+        {
+            var o = orbits[i];
+            double south = 1e9, north = -1e9, west = 1e9, east = -1e9;
+            var hits = 0;
+            var count = 0;
+            var step = Math.Max(1, points.Length / 128);
+            for (var j = 0; j < points.Length; j += step)
+            {
+                var p = points[j];
+                var x = Math.IEEERemainder(p.Longitude - o.lon, 360);
+                west = Math.Min(west, x);
+                east = Math.Max(east, x);
+                south = Math.Min(south, p.Latitude);
+                north = Math.Max(north, p.Latitude);
+                if (Math.Abs(Distance(p.Latitude, p.Longitude, o.lat, o.lon) - o.radius) < Math.Max(5, o.radius * .02)) hits++;
+                count++;
+            }
+            var error = Distance((south + north) / 2, o.lon + (west + east) / 2, o.lat, o.lon);
+            // Concentric rings share a center. Prefer a matching arc over
+            // the center-only fallback used for figure eights.
+            var arcHits = hits * 5 >= count ? hits : 0;
+            if (arcHits == 0 && error >= Math.Max(50, o.radius * .25)) continue;
+            if (arcHits > bestHits || (arcHits == bestHits && error < bestError))
+                (best, bestHits, bestError) = (i, arcHits, error);
+        }
+        return best;
+    }
+
+    public double Msl(int index) => orbits[index].msl;
+    public double Radius(int index) => orbits[index].radius;
 
     private readonly List<(double lat, double lon, double msl)> planned = [];
 

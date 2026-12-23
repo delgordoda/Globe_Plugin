@@ -151,6 +151,14 @@ This integration uses MACE 2026 internal input handlers. Catalog drops require A
 
 MACE range rings follow the terrain and retain their original color and width. A ring matching a gun's maximum engagement range draws dotted. Other range rings draw solid, including missiles and ambiguous matches. Matching uses the platform center and radius with a tolerance of one meter or 0.1 percent, whichever is greater. This also affects manual and radar circles in the shared range-rings layer. The globe omits these outlines if terrain draping is unavailable. Orbit heights and MRT graphics are independent of this rule.
 
+## Editing a platform loiter
+
+In Primary mode with **MACE overlays** enabled, select the platform and look for small dark pink controls. Ctrl-drag a wireframe cube to adjust the radius or racetrack. MACE applies size changes as you drag. Release Ctrl or the left mouse button first to finish at the last applied size. Escape stops further updates and leaves applied changes in place.
+
+Ctrl-drag the center circle to move the loiter or Ctrl-click the wireframe pyramid near the center to change type. For these two gestures, keep Ctrl held through mouse release. Escape cancels a pending center move. In 2D, use the squares and triangle.
+
+The globe uses the platform's MSL altitude for matched live loiters, including figure eights. Controls keep the native map anchors and pixel offsets. During a drag the outline previews the edit and a label estimates radius or leg length in nautical miles. MACE supplies the final geometry. If ownership is ambiguous, flat markers remain available without the live preview. The operator confirmed that the updated loiter controls work as intended in MACE.
+
 ## Moving existing platforms and waypoints
 
 With Primary mode and MACE overlays enabled, hold Ctrl and left-drag a platform icon or waypoint node. Release the mouse over terrain while still holding Ctrl. A translucent copy follows the pointer. Platform moves display a light blue line from the original position with WGS84 surface distance in nautical miles and initial bearing in degrees true. MACE receives the move only on release through the icon's native drag callbacks. MACE controls any altitude changes, prompts and restrictions. Releasing Ctrl early cancels the move. Plain left-drag uses the current camera mode, including over icons. Shift+right-drag tilts and rotates in 3D. Shift+left-drag remains box selection.

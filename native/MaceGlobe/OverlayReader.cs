@@ -93,12 +93,12 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         };
     }
 
-    private static bool Points(Utf8JsonWriter w, Geographic[] points, bool close, OverlayHeights heights, MapShape shape, bool ground, bool evaluation = false)
+    private static bool Points(Utf8JsonWriter w, Geographic[] points, bool close, OverlayHeights heights, MapShape shape, bool ground, bool evaluation = false, int liveOrbit = -1)
     {
         // Match route vertices before deciding whether an all-zero drawing is ground-only.
         var matched = !close && points.Any(p => heights.Match(p.Latitude, p.Longitude, true).HasValue);
         var elevated = points.Any(p => double.IsFinite(p.Altitude) && p.Altitude != 0);
-        var orbit = heights.OrbitPath(points);
+        var orbit = liveOrbit >= 0 ? heights.Msl(liveOrbit) : heights.OrbitPath(points);
         var step = Math.Max(1, (points.Length + MaxPoints - 1) / MaxPoints);
         w.WriteStartArray("pts");
         void Vertex(Geographic p)
@@ -177,6 +177,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             w.WriteStartArray();
             var count = 0;
             var local = (map as IOverlayViewer)?.LocalStore;
+            foreach (var layer in store.Layers.Where(l => l.IsVisible && l.Name == "loiter-handles"))
+                foreach (var handle in layer.Shapes)
+                    if (handle is MapScreenCircleShape center) heights.AddCenter(handle.Tag, center.Center);
             foreach (var source in new[] { local, store }.Distinct())
             {
                 if (source is not { IsDisposed: false }) continue;
@@ -434,6 +437,40 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         }
         switch (shape)
         {
+            case MapScreenShape handle when Drag != null:
+            {
+                if (Drag.LoiterToken(handle, out var role) is not { } token) return false;
+                var (at, offset) = handle switch {
+                    MapScreenCircleShape c => (c.Center, default(SKPoint)),
+                    MapScreenRectangleShape r => (r.Center, r.PixelOffset),
+                    MapScreenCustomPathShape p => (p.Location, p.PixelOffset),
+                    _ => throw new InvalidOperationException()
+                };
+                if (!Valid(at)) return false;
+                w.WriteStartObject();
+                w.WriteString("t", "handle");
+                w.WriteString("id", handle.Id);
+                w.WriteString("move", token);
+                w.WriteString("role", role);
+                w.WriteBoolean("click", role == "HandleShape");
+                w.WriteBoolean("round", handle is MapScreenCircleShape);
+                var owner = heights.HandleOrbit(handle.Tag);
+                w.WriteNumber("orbit", owner);
+                if (owner >= 0 && OverlayHeights.ToEllipsoid(at.Latitude, at.Longitude, heights.Msl(owner)) is { } z)
+                {
+                    w.WriteNumber("radius", heights.Radius(owner));
+                    w.WriteStartArray("p");
+                    w.WriteNumberValue(at.Latitude);
+                    w.WriteNumberValue(at.Longitude);
+                    w.WriteNumberValue(z);
+                    w.WriteEndArray();
+                }
+                else Position(w, at, heights, ground);
+                w.WriteNumber("x", offset.X);
+                w.WriteNumber("y", offset.Y);
+                w.WriteEndObject();
+                return true;
+            }
             case MapImageShape image:
             {
                 if (image.SharedImage is not { } picture || image.Width <= 0 || image.Height <= 0 ||
@@ -561,7 +598,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                     or "network-iadstdl" or "network-adversarytdl" or "network-individual";
                 // Null heights select Cesium's terrain-following polyline, including over ridges.
                 var drapeLink = groundConnection || (dataLink && heights.IsLandPlatform(points[0]) && heights.IsLandPlatform(points[^1]));
-                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation);
+                var liveOrbit = layerName == "loiter-ring" ? heights.LiveOrbit(points) : -1;
+                if (layerName == "loiter-ring") w.WriteNumber("orbit", liveOrbit);
+                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit);
                 if (evaluation) w.WriteBoolean("evaluation", true);
                 static bool RouteName(string? name) =>
                     name?.Contains("waypoint", StringComparison.OrdinalIgnoreCase) == true ||

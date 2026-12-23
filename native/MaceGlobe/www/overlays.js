@@ -195,7 +195,163 @@ function overlayControl(C, scene, changed) {
     });
   }
 
+  const V = C.Cartesian3, M = C.Matrix4;
+  const handlePink = "#d42a89";
+  const handleSize = 13;
+  const resizable = item => item.data?.role === "HandleRadius" || item.data?.role === "HandleRacetrack";
+  const corners = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+    [-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1],[0,0,1.6]];
+  const cube = [0,1,2,3,0,4,5,1,5,6,2,6,7,3,7,4];
+  const pyramid = [0,1,2,3,0,8,1,8,2,8,3];
+  const circle = Array.from({length:33}, (_,i) =>
+    new V(Math.cos(i*Math.PI/16), Math.sin(i*Math.PI/16), 0));
+
+  // Preserve MACE's geographic anchors and its small screen-space offsets.
+  scene.preUpdate.addEventListener(() => {
+    for (const item of items.values()) {
+      if (!item.wire) continue;
+      const show = scene.mode === C.SceneMode.SCENE3D;
+      item.billboard.show = !show;
+      item.wire.show = show;
+      if (!show) continue;
+      const at = item.preview ?? item.billboard.position;
+      const camera = scene.camera;
+      const m = camera.getPixelSize(new C.BoundingSphere(at, 0),
+        scene.drawingBufferWidth, scene.drawingBufferHeight) *
+        scene.drawingBufferWidth / Math.max(1, scene.canvas.clientWidth);
+      if (!(m > 0 && Number.isFinite(m))) { item.wire.show = false; continue; }
+      const d = item.billboard.pixelOffset;
+      const origin = V.add(at, V.multiplyByScalar(camera.rightWC, d.x*m, new V()), new V());
+      V.add(origin, V.multiplyByScalar(camera.upWC, -d.y*m, new V()), origin);
+      item.pickCenter = origin;
+      const frame = C.Transforms.eastNorthUpToFixedFrame(origin);
+      M.multiplyByUniformScale(frame, m*handleSize*0.39, frame);
+      const vertices = item.data.round ? circle : (item.click ? pyramid : cube).map(i => new V(...corners[i]));
+      item.wire.positions = vertices.map(v => M.multiplyByPoint(frame, v, new V()));
+    }
+  });
+
+  let pendingPreview;
+  function clearPreview() {
+    pendingPreview = undefined;
+    for (const item of items.values()) {
+      if (item.preview && item.line) item.line.positions = item.original;
+      if (item.preview && item.wire) item.billboard.position = item.anchor;
+      item.preview = undefined;
+    }
+    scene.requestRender();
+  }
+
+  // Preview the host samples in a local tangent plane. The input handler
+  // sends live resize updates separately. MACE supplies the final path.
+  function previewLoiter(target, destination) {
+    clearPreview();
+    if (!destination) return;
+    const selected = items.get(target.key);
+    if (!selected || selected.move !== target.token) return;
+    const group = [...items.values()].filter(i => i.data?.orbit === selected.data.orbit);
+    const handle = role => group.find(i => i.data.role === role)?.anchor;
+    const center = handle("HandleCenter") ?? handle("HandleShape");
+    if (!center) return;
+    const frame = C.Transforms.eastNorthUpToFixedFrame(center);
+    const inverse = M.inverseTransformation(frame, new M());
+    const local = p => M.multiplyByPoint(inverse, p, new V());
+    const world = p => {
+      const geo = C.Cartographic.fromCartesian(M.multiplyByPoint(frame, p, new V()));
+      return V.fromRadians(geo.longitude, geo.latitude, selected.data.p[2]);
+    };
+    const end = V.fromDegrees(destination[1], destination[0], selected.data.p[2]);
+    const delta = local(end);
+    const track = handle("HandleRacetrack");
+    const axis = track && local(track);
+    const length = axis ? Math.hypot(axis.x, axis.y) : 0;
+    const radius = selected.data.radius;
+    const moving = selected.data.role === "HandleCenter";
+    const extending = selected.data.role === "HandleRacetrack";
+    const distance = Math.hypot(delta.x, delta.y);
+    const size = moving ? radius : distance;
+    if (!(radius > 0 && Number.isFinite(size))) return;
+    function transform(point) {
+      const p = local(point);
+      if (moving) return world(V.add(p, delta, p));
+      if (length > 1) {
+        const t = C.Math.clamp((p.x*axis.x + p.y*axis.y)/(length*length), 0, 1);
+        if (extending) {
+          const angle = Math.atan2(delta.y, delta.x) - Math.atan2(axis.y, axis.x);
+          const x = p.x - axis.x*t, y = p.y - axis.y*t;
+          p.x = delta.x*t + x*Math.cos(angle) - y*Math.sin(angle);
+          p.y = delta.y*t + x*Math.sin(angle) + y*Math.cos(angle);
+        } else {
+          p.x += (p.x - axis.x*t)*(size/radius - 1);
+          p.y += (p.y - axis.y*t)*(size/radius - 1);
+        }
+      } else if (!extending) {
+        p.x *= size/radius;
+        p.y *= size/radius;
+      }
+      return world(p);
+    }
+    for (const item of group) {
+      if (item.wire) {
+        item.preview = item === selected ? end : transform(item.anchor);
+        if (scene.mode !== C.SceneMode.SCENE3D) item.billboard.position = item.preview;
+      }
+      if (!item.line) continue;
+      item.preview = true;
+      if (extending && length <= 1) {
+        // The second endpoint starts at the center of a circular orbit.
+        const angle = Math.atan2(delta.y, delta.x);
+        item.line.positions = Array.from({length:67}, (_,i) => {
+          const far = i < 33 || i === 66;
+          const a = angle - Math.PI/2 + (i % 33)*Math.PI/32 + (far ? 0 : Math.PI);
+          return world(new V((far ? delta.x : 0) + radius*Math.cos(a),
+            (far ? delta.y : 0) + radius*Math.sin(a), 0));
+        });
+      } else item.line.positions = item.original.map(transform);
+    }
+    scene.requestRender();
+    pendingPreview = {target, destination};
+    return (extending ? "Leg " : "Radius ") + (size/1852).toFixed(2) + " NM";
+  }
+
   const draw = {
+    handle(s, item) {
+      if (!Array.isArray(s.p) || !ok(s.p[0], s.p[1])) return false;
+      const icon = document.createElement("canvas");
+      icon.width = icon.height = 36;
+      const ctx = icon.getContext("2d");
+      if (s.click) {
+        ctx.moveTo(18, 4);
+        ctx.lineTo(33, 31);
+        ctx.lineTo(3, 31);
+        ctx.closePath();
+      } else if (s.round) ctx.arc(18, 18, 13, 0, 2 * Math.PI);
+      else ctx.rect(5, 5, 26, 26);
+      ctx.fillStyle = "#300030aa";
+      ctx.fill();
+      ctx.strokeStyle = handlePink;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      const b = item.billboard ??= billboards.add({});
+      place(b, s.p);
+      b.pixelOffset = offset(s);
+      b.width = b.height = handleSize;
+      b.image = item.url = icon.toDataURL();
+      item.data = s;
+      item.anchor = V.clone(b.position);
+      item.preview = undefined;
+      if (s.orbit >= 0 && Number.isFinite(s.p[2])) {
+        item.wire ??= lines.add({positions:[], show:false, width:2,
+          material:C.Material.fromType("Color", {color:C.Color.fromCssColorString(handlePink)})});
+      } else if (item.wire) {
+        lines.remove(item.wire);
+        item.wire = undefined;
+        b.show = true;
+      }
+      item.move = s.move;
+      item.click = s.click;
+      return true;
+    },
     aggregate(s, item) {
       if (!color(s.c) || !Array.isArray(s.pts) || s.pts.length < 4 || s.pts.length % 2) return false;
       for (let i = 0; i < s.pts.length; i += 2)
@@ -290,7 +446,11 @@ function overlayControl(C, scene, changed) {
     },
     l(s, item) {
       const points = s.evaluation ? s.pts.map((v,i) => i%3 === 2 && Number.isFinite(v) ? v+1 : v) : s.pts;
-      return outline(s, item, route(points));
+      const positions = route(points);
+      item.data = s.orbit >= 0 ? s : undefined;
+      item.original = item.data ? positions : undefined;
+      item.preview = undefined;
+      return outline(s, item, positions);
     },
     p(s, item) {
       const positions = path(s.pts);
@@ -395,6 +555,7 @@ function overlayControl(C, scene, changed) {
   }
 
   function remove(item) {
+    if (item.wire) lines.remove(item.wire);
     if (item.dot) labels.remove(item.dot);
     if (item.bottom) remove(item.bottom);
     if (item.wall) fills.remove(item.wall);
@@ -411,15 +572,29 @@ function overlayControl(C, scene, changed) {
   return {
     // True while MACE overlays are on the globe, so the built-in markers can step aside.
     get active() { return active; },
+    clearPreview, previewLoiter,
     moveTarget(pick, point) {
       const direct = pick?.primitive;
-      for (const item of items.values()) {
-        if (direct && item.move && item.billboard === direct && !moves.some(m => m.token === item.move))
-          return {token:item.move, url:item.url, w:direct.width, h:direct.height};
-      }
-      // Hit-test the native platform rectangles, including their transparent centers.
       const horizon = scene.mode === C.SceneMode.SCENE3D
         ? new C.EllipsoidalOccluder(scene.globe.ellipsoid, scene.camera.positionWC) : null;
+      // Hollow faces need an interior hit area as well as pickable edges.
+      let nearest, limit = 10;
+      for (const [key,item] of items) {
+        if (!item.wire?.show || !item.pickCenter || !horizon?.isPointVisible(item.pickCenter)) continue;
+        const screen = C.SceneTransforms.worldToWindowCoordinates(scene, item.pickCenter);
+        const distance = direct === item.wire ? 0 : screen ? C.Cartesian2.distance(point, screen) : Infinity;
+        if (distance >= limit) continue;
+        limit = distance;
+        nearest = {key, token:item.move, click:item.click, resize:resizable(item), height:item.data.p[2],
+          offset:item.billboard.pixelOffset, url:item.url, w:handleSize, h:handleSize};
+      }
+      if (nearest) return nearest;
+      for (const [key,item] of items) {
+        if (direct && item.move && item.billboard === direct && !moves.some(m => m.token === item.move))
+          return {token:item.move, click:item.click, resize:resizable(item), url:item.url, w:direct.width, h:direct.height,
+            key:item.wire ? key : undefined, offset:item.wire ? direct.pixelOffset : undefined};
+      }
+      // Hit-test the native platform rectangles, including their transparent centers.
       let best, distance = Infinity;
       for (const m of moves) {
         const pos = C.Cartesian3.fromDegrees(m.lon, m.lat, m.height ?? 0);
@@ -486,6 +661,7 @@ function overlayControl(C, scene, changed) {
         remove(item);
         items.delete(id);
       }
+      if (pendingPreview) previewLoiter(pendingPreview.target, pendingPreview.destination);
       refreshConnections();
       if (!shapes.length) colors.clear();
       const next = items.size > 0;
