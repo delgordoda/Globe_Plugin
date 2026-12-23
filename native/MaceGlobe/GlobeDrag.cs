@@ -21,6 +21,27 @@ internal sealed class GlobeDrag(TopLevel root)
 
     private MapInteractionController? Controller => controllerMethod?.Invoke(root, null) as MapInteractionController;
 
+    private static string? LoiterRole(MapShape shape, MapInteractor handler)
+    {
+        var tag = shape.Tag;
+        if (tag?.GetType().FullName != "RW_ACE.MapOverlay.Sources.Loiter.LoiterHandleTag") return null;
+        var role = tag.GetType().GetProperty("Role", BindingFlags.Instance | BindingFlags.Public |
+            BindingFlags.NonPublic)?.GetValue(tag)?.ToString();
+        if (role == "HandleShape" && handler.Enabled.HasFlag(MapGestures.Click) &&
+            handler.ClickGate == null && handler.Clicked?.Method.Name == "OnShapeClicked") return role;
+        return role is "HandleCenter" or "HandleRadius" or "HandleRacetrack" && handler.Enabled.HasFlag(MapGestures.Drag) &&
+            handler.DragConstraints is not { Count: > 0 } && handler.DragDelta?.Method.Name == "OnHandleDragDelta" &&
+            handler.DragCompleted?.Method.Name == "OnHandleDragCompleted" ? role : null;
+    }
+
+    public string? LoiterToken(MapShape shape, out string? role)
+    {
+        role = null;
+        if (!shape.Interactable || Controller?.GetInteractor(shape) is not { } handler ||
+            (role = LoiterRole(shape, handler)) == null) return null;
+        return Bind(shape, handler).Token;
+    }
+
     private static bool Movable(MapInteractor? handler) =>
         handler != null && handler.Enabled.HasFlag(MapGestures.Drag) &&
         handler.DragStarted != null && handler.DragCompleted != null &&
@@ -68,13 +89,26 @@ internal sealed class GlobeDrag(TopLevel root)
         catch { /* A missing host binding leaves this visual display-only. */ }
     }
 
-    public bool Drop(TiledMapControl map, string message)
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetKeyState(int key);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    // GetAsyncKeyState uses physical buttons. WebView reports the logical primary button.
+    private static bool PrimaryDown() => GetAsyncKeyState(GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 0x02 : 0x01) < 0;
+
+    public bool Drop(TiledMapControl map, string message, bool resize)
     {
         using var document = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 2 });
-        var values = document.RootElement.GetProperty("move");
-        if (values.GetArrayLength() != 3 || values[0].GetString() is not { Length: 32 } token) return false;
-        var lat = values[1].GetDouble();
-        var lon = values[2].GetDouble();
+        var values = document.RootElement.GetProperty(resize ? "resize" : "move");
+        var click = values.GetArrayLength() == 1;
+        if ((!click && values.GetArrayLength() != 3) || values[0].GetString() is not { Length: 32 } token) return false;
+        var lat = click ? 0 : values[1].GetDouble();
+        var lon = click ? 0 : values[2].GetDouble();
         if (!(Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180)) return false;
         if (Controller is not { ActiveGizmo: null, IsDragging: false } controller ||
             map.SharedShapeStore is not { IsDisposed: false } store) return false;
@@ -86,14 +120,32 @@ internal sealed class GlobeDrag(TopLevel root)
                 if (!bindings.TryGetValue(shape, out var binding) || binding.Token != token) continue;
                 var handler = binding.Handler;
                 if (!shape.IsVisible || !shape.Interactable || !ReferenceEquals(shape.Tag, binding.Target) ||
-                    controller.GetInteractor(shape) != handler || !Movable(handler)) return false;
+                    controller.GetInteractor(shape) != handler) return false;
+                var role = LoiterRole(shape, handler);
+                var sizeHandle = role is "HandleRadius" or "HandleRacetrack";
+                if (resize && (!sizeHandle || !PrimaryDown())) return false;
+                // Match MACE's Ctrl-only gate before invoking either half of
+                // a resize. A queued sample may arrive after key release.
+                if (sizeHandle && (GetKeyState(0x11) >= 0 || GetKeyState(0x10) < 0 ||
+                    GetKeyState(0x12) < 0)) return true;
+                if (click != (role == "HandleShape") || (role == null && !Movable(handler))) return false;
                 var start = shape switch {
+                    MapScreenCircleShape circle => circle.Center,
+                    MapScreenRectangleShape rect => rect.Center,
+                    MapScreenCustomPathShape path => path.Location,
                     MapImageShape image => image.Location,
                     AnimatedSpriteMapShape sprite => sprite.Location,
                     _ => throw new InvalidOperationException()
                 };
                 var end = new Geographic(lat, lon, start.Altitude);
                 var origin = map.GeographicToView(start, true);
+                if (click)
+                {
+                    bindings.Remove(shape);
+                    handler.Clicked!(new() { Shape = shape, Geographic = start, ViewPoint = origin,
+                        Modifiers = MapInputModifiers.Ctrl });
+                    return true;
+                }
                 MapDragEventArgs Args(Geographic point) => new() {
                     Shape = shape, StartGeographic = start, Geographic = point,
                     StartViewPoint = origin, ViewPoint = map.GeographicToView(point, true),
@@ -102,8 +154,8 @@ internal sealed class GlobeDrag(TopLevel root)
                         Math.IEEERemainder(point.Longitude-start.Longitude, 360), 0)
                 };
                 var finish = Args(end);
-                bindings.Remove(shape);
-                handler.DragStarted!(Args(start));
+                if (!resize) bindings.Remove(shape);
+                handler.DragStarted?.Invoke(Args(start));
                 try { handler.DragDelta!(finish); }
                 finally { handler.DragCompleted!(finish); }
                 return true;

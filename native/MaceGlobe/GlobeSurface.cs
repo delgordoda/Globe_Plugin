@@ -216,12 +216,13 @@ internal sealed class GlobeSurface : UserControl, IDisposable
             catch { /* Ignore invalid data or a disappearing map. */ }
             return;
         }
-        if (message.Length < 160 && message.StartsWith("{\"move\":", StringComparison.Ordinal))
+        var resize = message.StartsWith("{\"resize\":", StringComparison.Ordinal);
+        if (message.Length < 160 && (resize || message.StartsWith("{\"move\":", StringComparison.Ordinal)))
         {
             try
             {
                 if (PlacementPage() != null && options.Overlays && placement is { IsPlacing: false } &&
-                    viewer() is { } map && overlays.Drag is { } drag && !drag.Drop(map, message))
+                    viewer() is { } map && overlays.Drag is { } drag && !drag.Drop(map, message, resize) && !resize)
                     host.DisplayNotification("MACE Globe", "Move cancelled. Check the current map tool and target.");
             }
             catch { Problem("Could not confirm the move. Check the map before retrying."); }

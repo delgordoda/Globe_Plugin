@@ -113,9 +113,15 @@ function platformSelection(C, scene, current, bridge, overlays) {
     canvas.style.cursor = active ? "crosshair" : "";
   }
 
-  function ground(point) {
+  function ground(point, height) {
     const ray = scene.camera.getPickRay(point);
-    const hit = ray && scene.globe.pick(ray, scene);
+    let hit;
+    if (ray && Number.isFinite(height)) {
+      const r = scene.globe.ellipsoid.radii;
+      const shell = new C.Ellipsoid(r.x + height, r.y + height, r.z + height);
+      const interval = C.IntersectionTests.rayEllipsoid(ray, shell);
+      if (interval) hit = C.Ray.getPoint(ray, interval.start || interval.stop);
+    } else if (ray) hit = scene.globe.pick(ray, scene);
     if (!hit) return null;
     const geo = C.Cartographic.fromCartesian(hit);
     return [C.Math.toDegrees(geo.latitude), C.Math.toDegrees(geo.longitude)];
@@ -135,8 +141,14 @@ function platformSelection(C, scene, current, bridge, overlays) {
     return new C.Cartesian2(e.clientX - r.left, e.clientY - r.top);
   }
 
+  function dropPoint(point, target) {
+    const at = target.offset ? C.Cartesian2.subtract(point, target.offset, new C.Cartesian2()) : point;
+    return ground(at, target.height);
+  }
+
   function cancel() {
     const old = drag;
+    if (old?.target?.key) overlays.clearPreview();
     drag = undefined;
     box.hidden = true;
     ruler.hidden = readout.hidden = preview.hidden = true;
@@ -178,6 +190,29 @@ function platformSelection(C, scene, current, bridge, overlays) {
     const a = drag.start, b = local(e);
     if (C.Cartesian2.distance(a,b) >= 5) drag.moved = true;
     if (drag.target && drag.moved) {
+      if (drag.target.click) return;
+      if (drag.target.resize) {
+        if (!e.isTrusted || e.buttons !== 1 || e.altKey || e.shiftKey || placing ||
+            !primary || !overlays.active) { cancel(); return; }
+        // MACE checks physical Ctrl during the delta. Apply bounded updates
+        // while both inputs are down so either release can end the gesture.
+        if (e.timeStamp >= (drag.nextResize ?? 0) &&
+            document.elementFromPoint(e.clientX,e.clientY) === canvas) {
+          const destination = dropPoint(b, drag.target);
+          if (destination) {
+            bridge.postMessage({resize:[drag.target.token, ...destination]});
+            drag.nextResize = e.timeStamp + 33;
+          }
+        }
+      }
+      if (drag.target.key) {
+        const label = overlays.previewLoiter(drag.target, dropPoint(b, drag.target));
+        readout.hidden = !label;
+        readout.textContent = label ?? "";
+        readout.style.left = Math.max(0, Math.min(e.clientX+18, innerWidth-readout.offsetWidth-4))+"px";
+        readout.style.top = Math.max(0, Math.min(e.clientY+12, innerHeight-readout.offsetHeight-4))+"px";
+        return;
+      }
       if (drag.target.platform) measure(drag.target, b, e);
       preview.style.left = e.clientX + "px";
       preview.style.top = e.clientY + "px";
@@ -199,10 +234,18 @@ function platformSelection(C, scene, current, bridge, overlays) {
     if (gesture.button !== e.button) return;
     const end = local(e);
     const moved = gesture.moved || C.Cartesian2.distance(gesture.start,end) >= 5;
+    if (gesture.target?.click) {
+      if (!moved && e.isTrusted && e.ctrlKey && !placing && primary && overlays.active &&
+          document.elementFromPoint(e.clientX,e.clientY) === canvas &&
+          overlays.moveTarget(scene.pick(end, 1, 1), end)?.token === gesture.target.token)
+        bridge.postMessage({move:[gesture.target.token]});
+      return;
+    }
     if (moved && gesture.target) {
       if (!e.isTrusted || !e.ctrlKey || placing || !primary || !overlays.active ||
           document.elementFromPoint(e.clientX,e.clientY) !== canvas) return;
-      const destination = ground(end);
+      if (gesture.target.resize && (e.altKey || e.shiftKey)) return;
+      const destination = dropPoint(end, gesture.target);
       if (destination) bridge.postMessage({move:[gesture.target.token, ...destination]});
       return;
     }
