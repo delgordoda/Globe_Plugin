@@ -197,7 +197,7 @@ internal sealed class OverlayHeights(IMission mission)
         if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
         try
         {
-            Node? previous = height.HasValue ? new Node(lat, lon, height.Value) : null;
+            Node? previous = height.HasValue ? new Node(lat, lon, height.Value, null) : null;
             foreach (var waypoint in entity.Waypoints)
             {
                 if (waypoints.Count >= 4000 || legs.Count >= 4000) break;
@@ -210,10 +210,18 @@ internal sealed class OverlayHeights(IMission mission)
                     // MACE resolves AGL against the active GIS provider, including ARMOR.
                     var msl = waypoint.IntendedAltitudeMSL_m;
                     if (ToEllipsoid(y, x, msl) is not double z) { previous = null; continue; }
-                    var next = new Node(y,x,z);
+                    double? agl = null;
+                    try { if (double.IsFinite(waypoint.IntendedAltitudeAGL_m)) agl = waypoint.IntendedAltitudeAGL_m; }
+                    catch { /* Leave the leg on its MSL profile. */ }
+                    var next = new Node(y,x,z,agl);
                     if (previous is Node start) legs.Add((start,next));
                     previous = next;
-                    if (waypoints.TryAdd(MissionReader.Key(y, x), z)) planned.Add((y, x, msl));
+                    var key = MissionReader.Key(y, x);
+                    if (waypoints.TryAdd(key, z))
+                    {
+                        planned.Add((y, x, msl));
+                        waypointAgl[key] = agl;
+                    }
                 }
                 catch { /* A single removed waypoint must not discard the rest of the route. */ }
             }
@@ -221,13 +229,27 @@ internal sealed class OverlayHeights(IMission mission)
         catch { /* The host may replace the route during enumeration. */ }
     }
 
-    private readonly record struct Node(double Lat, double Lon, double Z);
+    private readonly record struct Node(double Lat, double Lon, double Z, double? Agl);
     private readonly List<(Node start, Node end)> legs = [];
+    private readonly Dictionary<(long, long), double?> waypointAgl = new();
 
     public double? LegHeight(double lat, double lon)
     {
         if (waypoints.TryGetValue(MissionReader.Key(lat, lon), out var plannedZ)) return plannedZ;
-        double? result = null;
+        return OnLeg(lat, lon) is (Node a, Node b, double t) ? a.Z + (b.Z - a.Z) * t : null;
+    }
+
+    // MACE intended height above ground, interpolated along the matching route leg.
+    public double? LegAgl(double lat, double lon)
+    {
+        if (waypointAgl.TryGetValue(MissionReader.Key(lat, lon), out var planned)) return planned;
+        return OnLeg(lat, lon) is (Node a, Node b, double t) && a.Agl is double start && b.Agl is double end
+            ? start + (end - start) * t : null;
+    }
+
+    private (Node a, Node b, double t)? OnLeg(double lat, double lon)
+    {
+        (Node, Node, double)? result = null;
         double best = 25;
         foreach (var (a,b) in legs)
         {
@@ -240,7 +262,7 @@ internal sealed class OverlayHeights(IMission mission)
             var error = Math.Max(0, left + right - span) * span;
             if (error >= best) continue;
             best = error;
-            result = a.Z + (b.Z-a.Z)*left/(left+right);
+            result = (a, b, left/(left+right));
         }
         return result;
     }
