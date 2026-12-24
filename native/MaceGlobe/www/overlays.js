@@ -54,11 +54,37 @@ function overlayControl(C, scene, changed) {
     }
     return out;
   }
+  // Fill missing values by along-track distance from the nearest known ones.
+  // Without extend, values before the first and after the last known stay missing.
+  function interpolate(nodes, key, extend = true) {
+    let left = nodes.findIndex(n => Number.isFinite(n[key]));
+    if (left < 0) return;
+    if (extend) for (let i = 0; i < left; i++) nodes[i][key] = nodes[left][key];
+    for (let i = left + 1; i < nodes.length; i++) {
+      if (!Number.isFinite(nodes[i][key])) continue;
+      const span = nodes[i].distance - nodes[left].distance;
+      for (let j = left + 1; j < i; j++) {
+        const t = span ? (nodes[j].distance - nodes[left].distance) / span : 0;
+        nodes[j][key] = C.Math.lerp(nodes[left][key], nodes[i][key], t);
+      }
+      left = i;
+    }
+    if (extend) for (let i = left + 1; i < nodes.length; i++) nodes[i][key] = nodes[left][key];
+  }
+  // Route legs hold MACE's intended height above ground. Apply it to the
+  // loaded terrain at short spacing so a leg cannot cut through a ridge.
+  const clearance = 2, followSpacing = 150, followSamples = 2000, followProbes = 40000;
+  const surfacePoint = new C.Cartographic();
+  function following(agl, count) {
+    return Array.isArray(agl) && agl.length === count && agl.some(Number.isFinite) &&
+      !(scene.terrainProvider instanceof C.EllipsoidTerrainProvider);
+  }
   // A 2D route can contain extra vertices between altitude-bearing waypoints.
   // Interpolate by along-track distance rather than dropping these to zero.
-  function route(pts) {
+  function route(pts, agl, lift = 0) {
     if (!Array.isArray(pts) || pts.length < 6 || pts.length % 3) return [];
     if (!pts.some((v, i) => i % 3 === 2 && Number.isFinite(v))) return path(pts);
+    const follow = following(agl, pts.length / 3);
     const nodes = [];
     let distance = 0;
     for (let i = 0; i < pts.length; i += 3) {
@@ -68,33 +94,104 @@ function overlayControl(C, scene, changed) {
       const leg = prev && !C.Cartographic.equals(prev.point, point)
         ? new C.EllipsoidGeodesic(prev.point, point) : null;
       distance += leg?.surfaceDistance ?? 0;
-      nodes.push({point, leg, distance, z: pts[i+2]});
+      nodes.push({point, leg, distance, z: pts[i+2], a: follow ? agl[i/3] : undefined});
     }
-    let left = nodes.findIndex(n => Number.isFinite(n.z));
-    for (let i = 0; i < left; i++) nodes[i].z = nodes[left].z;
-    for (let i = left + 1; i < nodes.length; i++) {
-      if (!Number.isFinite(nodes[i].z)) continue;
-      const span = nodes[i].distance - nodes[left].distance;
-      for (let j = left + 1; j < i; j++) {
-        const t = span ? (nodes[j].distance - nodes[left].distance) / span : 0;
-        nodes[j].z = C.Math.lerp(nodes[left].z, nodes[i].z, t);
-      }
-      left = i;
-    }
-    for (let i = left + 1; i < nodes.length; i++) nodes[i].z = nodes[left].z;
+    interpolate(nodes, "z");
+    // Ends without a known AGL, such as the leg from the platform, keep the MSL profile.
+    if (follow) interpolate(nodes, "a", false);
     const positions = [];
-    for (const [i, node] of nodes.entries()) {
+    if (!follow) {
       // Short segments keep long flight legs above the curved ellipsoid.
-      const steps = Math.min(128, Math.ceil((node.leg?.surfaceDistance ?? 0) / 5000));
-      for (let j = 1; j < steps; j++) {
-        const p = node.leg.interpolateUsingFraction(j / steps);
-        positions.push(C.Cartesian3.fromRadians(p.longitude, p.latitude,
-          C.Math.lerp(nodes[i-1].z, node.z, j / steps)));
+      for (const [i, node] of nodes.entries()) {
+        const steps = Math.min(128, Math.ceil((node.leg?.surfaceDistance ?? 0) / 5000));
+        for (let j = 1; j < steps; j++) {
+          const p = node.leg.interpolateUsingFraction(j / steps);
+          positions.push(C.Cartesian3.fromRadians(p.longitude, p.latitude,
+            C.Math.lerp(nodes[i-1].z, node.z, j / steps)));
+        }
+        positions.push(C.Cartesian3.fromRadians(node.point.longitude, node.point.latitude, node.z));
       }
-      positions.push(C.Cartesian3.fromRadians(node.point.longitude, node.point.latitude, node.z));
+      return positions;
+    }
+    function sample(point, z, a) {
+      surfacePoint.longitude = point.longitude;
+      surfacePoint.latitude = point.latitude;
+      surfacePoint.height = 0;
+      const surface = scene.globe.getHeight(surfacePoint);
+      // Until terrain loads here, keep the MSL profile.
+      const height = surface === undefined ? z
+        : Number.isFinite(a) ? surface + Math.max(a, clearance) + lift
+        : Math.max(z, surface + clearance + lift);
+      return {point, z, a, surface, height};
+    }
+    function lerpAgl(a0, a1, t) {
+      return Number.isFinite(a0) && Number.isFinite(a1) ? C.Math.lerp(a0, a1, t) : NaN;
+    }
+    // One sampling and one refinement budget per line, shared by all legs.
+    const spacing = Math.max(followSpacing, distance / followSamples);
+    let samples = followSamples, refinements = followSamples, probes = followProbes;
+    // Probe loaded terrain about every 10 m along a chord. Split at the probe that
+    // rises furthest into the clearance, then check both halves the same way.
+    function refine(leg, from, to, f0, f1, depth) {
+      if (depth >= 8 || refinements <= 0) return;
+      // Ceiling keeps probes no more than 10 m apart; the line-wide probe budget bounds the cost.
+      const count = Math.max(1, Math.ceil(leg.surfaceDistance * (f1 - f0) / 10) - 1);
+      let worst, worstGap = 0;
+      for (let k = 1; k <= count && probes > 0; k++, probes--) {
+        const u = k / (count + 1);
+        const probe = sample(leg.interpolateUsingFraction(C.Math.lerp(f0, f1, u)),
+          C.Math.lerp(from.z, to.z, u), lerpAgl(from.a, to.a, u));
+        if (probe.surface === undefined) continue;
+        const gap = probe.surface + clearance + lift - C.Math.lerp(from.height, to.height, u);
+        if (gap > worstGap) { worstGap = gap; worst = {probe, u}; }
+      }
+      if (!worst) return;
+      refinements--;
+      const t = C.Math.lerp(f0, f1, worst.u);
+      refine(leg, from, worst.probe, f0, t, depth + 1);
+      positions.push(C.Cartesian3.fromRadians(worst.probe.point.longitude, worst.probe.point.latitude, worst.probe.height));
+      refine(leg, worst.probe, to, t, f1, depth + 1);
+    }
+    let previous;
+    for (const [i, node] of nodes.entries()) {
+      const end = sample(node.point, node.z, node.a);
+      if (node.leg) {
+        const start = nodes[i-1];
+        const steps = Math.max(1, Math.min(samples + 1, Math.ceil(node.leg.surfaceDistance / spacing)));
+        samples -= steps - 1;
+        let from = previous, f0 = 0;
+        for (let j = 1; j <= steps; j++) {
+          const f = j / steps;
+          const to = j === steps ? end : sample(node.leg.interpolateUsingFraction(f),
+            C.Math.lerp(start.z, node.z, f), lerpAgl(start.a, node.a, f));
+          refine(node.leg, from, to, f0, f, 0);
+          if (j < steps) positions.push(C.Cartesian3.fromRadians(to.point.longitude, to.point.latitude, to.height));
+          from = to;
+          f0 = f;
+        }
+      }
+      positions.push(C.Cartesian3.fromRadians(end.point.longitude, end.point.latitude, end.height));
+      previous = end;
     }
     return positions;
   }
+
+  // Terrain refines after a route is drawn. Redraw terrain-following legs once
+  // the tile queue settles or the terrain source changes.
+  const followers = new Set();
+  let followTimer;
+  function refollow() {
+    if (!followers.size) return;
+    clearTimeout(followTimer);
+    followTimer = setTimeout(() => {
+      for (const item of followers) {
+        try { draw.l(item.source, item); } catch { followers.delete(item); }
+      }
+      scene.requestRender();
+    }, 300);
+  }
+  scene.globe.tileLoadProgressEvent.addEventListener(queued => { if (queued === 0) refollow(); });
+  scene.globe.terrainProviderChanged.addEventListener(refollow);
   function ring(lat, lon, meters, height, start = 0, sweep = 360) {
     const out = [];
     const d = meters / 6371008.8, la = C.Math.toRadians(lat), lo = C.Math.toRadians(lon);
@@ -446,7 +543,11 @@ function overlayControl(C, scene, changed) {
     },
     l(s, item) {
       const points = s.evaluation ? s.pts.map((v,i) => i%3 === 2 && Number.isFinite(v) ? v+1 : v) : s.pts;
-      const positions = route(points);
+      const agl = Array.isArray(s.agl) && Array.isArray(s.pts) && s.agl.length * 3 === s.pts.length &&
+        s.agl.every(v => v === null || Number.isFinite(v)) ? s.agl : undefined;
+      const positions = route(points, agl, s.evaluation ? 1 : 0);
+      item.source = s;
+      if (agl && !draped(s)) followers.add(item); else followers.delete(item);
       item.data = s.orbit >= 0 ? s : undefined;
       item.original = item.data ? positions : undefined;
       item.preview = undefined;
@@ -555,6 +656,7 @@ function overlayControl(C, scene, changed) {
   }
 
   function remove(item) {
+    followers.delete(item);
     if (item.wire) lines.remove(item.wire);
     if (item.dot) labels.remove(item.dot);
     if (item.bottom) remove(item.bottom);

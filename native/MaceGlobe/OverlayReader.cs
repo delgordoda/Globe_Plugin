@@ -93,7 +93,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         };
     }
 
-    private static bool Points(Utf8JsonWriter w, Geographic[] points, bool close, OverlayHeights heights, MapShape shape, bool ground, bool evaluation = false, int liveOrbit = -1)
+    private static bool Points(Utf8JsonWriter w, Geographic[] points, bool close, OverlayHeights heights, MapShape shape, bool ground, bool evaluation = false, int liveOrbit = -1, bool route = false, bool orbitName = false)
     {
         // Match route vertices before deciding whether an all-zero drawing is ground-only.
         var matched = !close && points.Any(p => heights.Match(p.Latitude, p.Longitude, true).HasValue);
@@ -114,12 +114,32 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
             if (height.HasValue) w.WriteNumberValue(height.Value);
             else w.WriteNullValue();
         }
-        for (var i = 0; i < points.Length; i += step) Vertex(points[i]);
-        if ((points.Length - 1) % step != 0) Vertex(points[^1]);
-        if (close && (points[0].Latitude != points[^1].Latitude || points[0].Longitude != points[^1].Longitude))
-            Vertex(points[0]);
+        void Each(Action<Geographic> write)
+        {
+            for (var i = 0; i < points.Length; i += step) write(points[i]);
+            if ((points.Length - 1) % step != 0) write(points[^1]);
+            if (close && (points[0].Latitude != points[^1].Latitude || points[0].Longitude != points[^1].Longitude))
+                write(points[0]);
+        }
+        Each(Vertex);
         w.WriteEndArray();
-        return orbit.HasValue || (matched && points.Any(p => heights.IsWaypoint(p.Latitude, p.Longitude)));
+        var onRoute = matched && points.Any(p => heights.IsWaypoint(p.Latitude, p.Longitude));
+        // Route legs hold MACE's intended height above ground between waypoints.
+        // The page applies it to the loaded terrain so legs cannot cut through hills.
+        if (!ground && !close && !orbit.HasValue && liveOrbit < 0 && !orbitName && (route || evaluation || onRoute))
+        {
+            var agl = new List<double?>();
+            Each(p => agl.Add(heights.LegAgl(p.Latitude, p.Longitude)));
+            if (agl.Any(a => a.HasValue))
+            {
+                w.WriteStartArray("agl");
+                foreach (var a in agl)
+                    if (a is double value) w.WriteNumberValue(value);
+                    else w.WriteNullValue();
+                w.WriteEndArray();
+            }
+        }
+        return orbit.HasValue || onRoute;
     }
 
     private static void Stroke(Utf8JsonWriter w, StrokeStyle? stroke, bool solid = false)
@@ -600,11 +620,12 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 var drapeLink = groundConnection || (dataLink && heights.IsLandPlatform(points[0]) && heights.IsLandPlatform(points[^1]));
                 var liveOrbit = layerName == "loiter-ring" ? heights.LiveOrbit(points) : -1;
                 if (layerName == "loiter-ring") w.WriteNumber("orbit", liveOrbit);
-                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit);
-                if (evaluation) w.WriteBoolean("evaluation", true);
                 static bool RouteName(string? name) =>
                     name?.Contains("waypoint", StringComparison.OrdinalIgnoreCase) == true ||
                     name?.Contains("route", StringComparison.OrdinalIgnoreCase) == true;
+                var routeLine = RouteName(layerName) || RouteName(line.Name);
+                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit, routeLine, namedOrbit);
+                if (evaluation) w.WriteBoolean("evaluation", true);
                 Stroke(w, line.StrokeStyle, groundConnection || dataLink || evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name));
                 w.WriteEndObject();
                 return true;
