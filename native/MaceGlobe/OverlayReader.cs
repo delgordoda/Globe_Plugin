@@ -130,14 +130,13 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         {
             var agl = new List<double?>();
             Each(p => agl.Add(heights.LegAgl(p.Latitude, p.Longitude)));
-            if (agl.Any(a => a.HasValue))
-            {
-                w.WriteStartArray("agl");
-                foreach (var a in agl)
-                    if (a is double value) w.WriteNumberValue(value);
-                    else w.WriteNullValue();
-                w.WriteEndArray();
-            }
+            // Send the array even when every value is unknown so the page can still
+            // test height above the loaded surface for these route legs.
+            w.WriteStartArray("agl");
+            foreach (var a in agl)
+                if (a is double value) w.WriteNumberValue(value);
+                else w.WriteNullValue();
+            w.WriteEndArray();
         }
         return orbit.HasValue || onRoute;
     }

@@ -74,9 +74,13 @@ function overlayControl(C, scene, changed) {
   // Route legs hold MACE's intended height above ground. Apply it to the
   // loaded terrain at short spacing so a leg cannot cut through a ridge.
   const clearance = 2, followSpacing = 150, followSamples = 2000, followProbes = 40000;
+  // Legs at or above 1,000 ft AGL (MSL over water) are drawn straight at the planned heights.
+  const straightAgl = 304.8;
+  // A straight 3D segment dips below the curved surface by about length^2 / 8R.
+  const chordStep = 1000, chordSag = chordStep * chordStep / (8 * 6356752);
   const surfacePoint = new C.Cartographic();
   function following(agl, count) {
-    return Array.isArray(agl) && agl.length === count && agl.some(Number.isFinite) &&
+    return Array.isArray(agl) && agl.length === count &&
       !(scene.terrainProvider instanceof C.EllipsoidTerrainProvider);
   }
   // A 2D route can contain extra vertices between altitude-bearing waypoints.
@@ -94,7 +98,9 @@ function overlayControl(C, scene, changed) {
       const leg = prev && !C.Cartographic.equals(prev.point, point)
         ? new C.EllipsoidGeodesic(prev.point, point) : null;
       distance += leg?.surfaceDistance ?? 0;
-      nodes.push({point, leg, distance, z: pts[i+2], a: follow ? agl[i/3] : undefined});
+      const a = follow ? agl[i/3] : undefined;
+      // Keep the AGL MACE supplied apart from the interpolated one for the straight-leg test.
+      nodes.push({point, leg, distance, z: pts[i+2], a, known: a});
     }
     interpolate(nodes, "z");
     // Ends without a known AGL, such as the leg from the platform, keep the MSL profile.
@@ -152,10 +158,65 @@ function overlayControl(C, scene, changed) {
       positions.push(C.Cartesian3.fromRadians(worst.probe.point.longitude, worst.probe.point.latitude, worst.probe.height));
       refine(leg, worst.probe, to, t, f1, depth + 1);
     }
+    // A waypoint without a known AGL uses its height above the loaded surface,
+    // which over water is its MSL altitude.
+    function high(node, s) {
+      return Number.isFinite(node.known) ? node.known >= straightAgl
+        : s.surface !== undefined && node.z - s.surface >= straightAgl;
+    }
+    const ends = nodes.map(node => sample(node.point, node.z, node.a));
+    const tall = nodes.map((node, i) => high(node, ends[i]));
+    const straight = nodes.map((node, i) => Boolean(node.leg) && tall[i-1] && tall[i]);
+    // Only the ends of a straight leg take the planned altitude.
+    for (const [i, end] of ends.entries()) {
+      if (straight[i] || straight[i+1]) end.height = nodes[i].z;
+    }
     let previous;
     for (const [i, node] of nodes.entries()) {
-      const end = sample(node.point, node.z, node.a);
-      if (node.leg) {
+      const end = ends[i];
+      if (straight[i]) {
+        // Both ends are high: draw a straight climb or descent between the planned
+        // altitudes. Where loaded terrain rises into it, the profile becomes the
+        // tightest set of straight climbs and descents that clears every probe.
+        const leg = node.leg, length = leg.surfaceDistance;
+        const wanted = Math.ceil(length / 10) - 1;
+        const count = Math.max(0, Math.min(wanted, Math.max(probes, Math.ceil(length / followSpacing) - 1)));
+        probes = Math.max(0, probes - count);
+        const hull = [{x: 0, y: nodes[i-1].z}];
+        const push = (x, y) => {
+          // Upper hull: drop points that sit on or below the line to the new one.
+          while (hull.length > 1) {
+            const [a, b] = [hull.at(-2), hull.at(-1)];
+            if ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) < 0) break;
+            hull.pop();
+          }
+          hull.push({x, y});
+        };
+        for (let k = 1; k <= count; k++) {
+          const f = k / (count + 1);
+          const p = leg.interpolateUsingFraction(f);
+          surfacePoint.longitude = p.longitude;
+          surfacePoint.latitude = p.latitude;
+          surfacePoint.height = 0;
+          const surface = scene.globe.getHeight(surfacePoint);
+          const chord = C.Math.lerp(nodes[i-1].z, node.z, f);
+          const need = surface === undefined ? undefined : surface + clearance + lift + chordSag;
+          // Points below the straight chord can never lift the profile.
+          if (need !== undefined && need > chord) push(f * length, need);
+        }
+        push(length, node.z);
+        // Segments of at most 1 km sag no more than chordSag below the profile.
+        for (let h = 1; h < hull.length; h++) {
+          const a = hull[h-1], b = hull[h];
+          const steps = Math.max(1, Math.ceil((b.x - a.x) / chordStep));
+          for (let j = 1; j <= steps; j++) {
+            if (h === hull.length - 1 && j === steps) break;
+            const x = C.Math.lerp(a.x, b.x, j / steps);
+            const p = leg.interpolateUsingFraction(x / length);
+            positions.push(C.Cartesian3.fromRadians(p.longitude, p.latitude, C.Math.lerp(a.y, b.y, j / steps)));
+          }
+        }
+      } else if (node.leg) {
         const start = nodes[i-1];
         const steps = Math.max(1, Math.min(samples + 1, Math.ceil(node.leg.surfaceDistance / spacing)));
         samples -= steps - 1;
