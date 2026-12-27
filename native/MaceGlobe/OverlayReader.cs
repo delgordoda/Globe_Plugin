@@ -361,6 +361,8 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 Rings("holes", top);
                 if (top && bottom) Rings("baseHoles", false);
             }
+            // Undocumented MACE dependency, accepted by the operator: the orbit glow relies on the map engine's
+            // MapOrbitShape type and StrokeStyle, which the BSI API documentation does not cover. A MACE update may break it.
             Stroke(w, edge, orbit: shape is MapOrbitShape && edge == stroke);
             if (type != "l") Fill(w, fill);
             if (shape is MapMultiPointShape markers) w.WriteNumber("size", markers.PointSize);
@@ -626,7 +628,9 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                     name?.Contains("route", StringComparison.OrdinalIgnoreCase) == true;
                 var routeLine = RouteName(layerName) || RouteName(line.Name);
                 // Satellite orbits are recognized by matching space-platform waypoints from the documented
-                // entity API. The line itself still comes from the undocumented shared shape store.
+                // entity API. Undocumented MACE dependency, accepted by the operator: the line itself, its StrokeStyle
+                // and the "loiter-ring" layer name come from the map engine's shared shape store, which the BSI API
+                // documentation does not cover. A MACE update may break orbit highlighting.
                 var spaceOrbit = !evaluation && !ground && heights.IsSpacePath(points);
                 var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit, routeLine, namedOrbit || spaceOrbit);
                 if (evaluation) w.WriteBoolean("evaluation", true);
