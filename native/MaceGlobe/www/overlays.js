@@ -640,10 +640,32 @@ function overlayControl(C, scene, changed) {
     LongDash: {dashLength: 24, dashPattern: 0x07ff},
   };
 
-  // Orbit lines keep the MACE color and gain a halo of the opposite lightness,
+  // Orbit lines keep the MACE color and width and gain a soft glow of the opposite lightness,
   // so dark strokes read over oceans and the night side and light ones over bright imagery.
-  const haloWidth = 2;
-  const haloLight = new C.Color(1, 1, 1, .85), haloDark = new C.Color(0, 0, 0, .75);
+  // The glow fades from the stroke edge to nothing, so the line does not look heavier.
+  const glowWidth = 4;
+  const haloLight = new C.Color(1, 1, 1, .7), haloDark = new C.Color(0, 0, 0, .55);
+  const glowSource = `
+    uniform vec4 color;
+    uniform vec4 glowColor;
+    uniform float core;
+    uniform float px;
+    czm_material czm_getMaterial(czm_materialInput materialInput) {
+      czm_material material = czm_getDefaultMaterial(materialInput);
+      // 0 at the centerline, 1 at the outer edge of the glow.
+      float d = abs(materialInput.st.t - 0.5) * 2.0;
+      // Half a pixel of antialiasing at the stroke edge, without derivatives.
+      float edge = px;
+      float glow = 1.0 - smoothstep(core, 1.0, d);
+      glow *= glow;
+      float inside = 1.0 - smoothstep(core - edge, core + edge, d);
+      material.diffuse = mix(glowColor.rgb, color.rgb, inside);
+      material.alpha = mix(glowColor.a * glow, color.a, inside);
+      return material;
+    }`;
+  function glowMaterial(stroke, halo, core, width) {
+    return new C.Material({fabric: {uniforms: {color: stroke, glowColor: halo, core: core / width, px: 1 / width}, source: glowSource}});
+  }
   function haloColor(stroke) {
     const luminance = .2126 * stroke.red + .7152 * stroke.green + .0722 * stroke.blue;
     return luminance < .45 ? haloLight : haloDark;
@@ -667,17 +689,17 @@ function overlayControl(C, scene, changed) {
     // Never substitute an ellipsoid-height line for a terrain ring.
     if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
     const halo = s.hl === true || inSpace(s) ? haloColor(stroke) : undefined;
-    const material = s.gun
+    let material = s.gun
       ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
       : patterns[s.d]
       ? C.Material.fromType("PolylineDash", {color: stroke, ...patterns[s.d],
-          ...(halo && {gapColor: halo.withAlpha(halo.alpha * .6)})})
-      : halo
-      ? C.Material.fromType("PolylineOutline", {color: stroke, outlineColor: halo, outlineWidth: haloWidth})
-      : C.Material.fromType("Color", {color: stroke});
-    // The outline is drawn inside the line width, so widen by the halo on both sides.
+          ...(halo && {gapColor: halo.withAlpha(halo.alpha * .5)})})
+      : undefined;
+    // The glow is drawn inside the line width, so widen by the glow on both sides.
     const core = C.Math.clamp(Number(s.w) || 1, 1, 20);
-    const width = halo ? core + 2 * haloWidth : core;
+    const glowing = halo && !material;
+    const width = glowing ? core + 2 * glowWidth : core;
+    material ??= glowing ? glowMaterial(stroke, halo, core, width) : C.Material.fromType("Color", {color: stroke});
     if (draped(s) && C.GroundPolylinePrimitive.isSupported(scene)) {
       if (item.line) { lines.remove(item.line); item.line = undefined; }
       item.groundLine = fills.add(new C.GroundPolylinePrimitive({
