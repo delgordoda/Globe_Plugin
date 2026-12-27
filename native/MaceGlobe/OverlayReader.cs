@@ -141,10 +141,12 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
         return orbit.HasValue || onRoute;
     }
 
-    private static void Stroke(Utf8JsonWriter w, StrokeStyle? stroke, bool solid = false)
+    private static void Stroke(Utf8JsonWriter w, StrokeStyle? stroke, bool solid = false, bool orbit = false)
     {
         if (stroke is not { Enabled: true }) return;
         w.WriteString("c", Css(stroke.Color));
+        // The page draws orbit lines with a contrasting halo around the MACE color.
+        if (orbit) w.WriteBoolean("hl", true);
         w.WriteNumber("w", Math.Clamp(stroke.Width, 0.5f, 20f));
         // MACE retains dash intervals even when the active pattern is solid.
         if (!solid && stroke.Pattern != StrokePatternStyle.Solid)
@@ -359,7 +361,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 Rings("holes", top);
                 if (top && bottom) Rings("baseHoles", false);
             }
-            Stroke(w, edge);
+            Stroke(w, edge, orbit: shape is MapOrbitShape && edge == stroke);
             if (type != "l") Fill(w, fill);
             if (shape is MapMultiPointShape markers) w.WriteNumber("size", markers.PointSize);
             w.WriteEndObject();
@@ -598,7 +600,7 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 w.WriteString("t", "p");
                 w.WriteString("id", shape.Id);
                 var orbitPath = Points(w, points, true, heights, polygon, ground);
-                Stroke(w, polygon.StrokeStyle, orbitPath || namedOrbit);
+                Stroke(w, polygon.StrokeStyle, orbitPath || namedOrbit, orbitPath || namedOrbit);
                 Fill(w, polygon.FillStyle);
                 w.WriteEndObject();
                 return true;
@@ -623,9 +625,15 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                     name?.Contains("waypoint", StringComparison.OrdinalIgnoreCase) == true ||
                     name?.Contains("route", StringComparison.OrdinalIgnoreCase) == true;
                 var routeLine = RouteName(layerName) || RouteName(line.Name);
-                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit, routeLine, namedOrbit);
+                // Satellite orbits are recognized by matching space-platform waypoints from the documented
+                // entity API. The line itself still comes from the undocumented shared shape store.
+                var spaceOrbit = !evaluation && !ground && heights.IsSpacePath(points);
+                var solid = Points(w, points, false, heights, line, ground || drapeLink, evaluation, liveOrbit, routeLine, namedOrbit || spaceOrbit);
                 if (evaluation) w.WriteBoolean("evaluation", true);
-                Stroke(w, line.StrokeStyle, groundConnection || dataLink || evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name));
+                var orbitLine = !evaluation && (liveOrbit >= 0 || namedOrbit || spaceOrbit || layerName == "loiter-ring" ||
+                    (!ground && !drapeLink && heights.OrbitPath(points).HasValue));
+                Stroke(w, line.StrokeStyle, groundConnection || dataLink || evaluation || solid || namedOrbit || RouteName(layerName) || RouteName(line.Name),
+                    orbitLine);
                 w.WriteEndObject();
                 return true;
             }
@@ -668,7 +676,8 @@ internal sealed class OverlayReader(Func<TiledMapControl?> find)
                 if (!rangeRing && !ground && z.HasValue) w.WriteNumberValue(z.Value);
                 w.WriteEndArray();
                 w.WriteNumber("m", circle.Radius);
-                Stroke(w, circle.StrokeStyle, rangeRing || orbit.HasValue || namedOrbit || heights.IsWaypoint(center.Latitude, center.Longitude));
+                Stroke(w, circle.StrokeStyle, rangeRing || orbit.HasValue || namedOrbit || heights.IsWaypoint(center.Latitude, center.Longitude),
+                    !rangeRing && (orbit.HasValue || namedOrbit));
                 if (rangeRing)
                 {
                     w.WriteBoolean("rangeRing", true);

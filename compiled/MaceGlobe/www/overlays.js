@@ -640,6 +640,15 @@ function overlayControl(C, scene, changed) {
     LongDash: {dashLength: 24, dashPattern: 0x07ff},
   };
 
+  // Orbit lines keep the MACE color and gain a halo of the opposite lightness,
+  // so dark strokes read over oceans and the night side and light ones over bright imagery.
+  const haloWidth = 2;
+  const haloLight = new C.Color(1, 1, 1, .85), haloDark = new C.Color(0, 0, 0, .75);
+  function haloColor(stroke) {
+    const luminance = .2126 * stroke.red + .7152 * stroke.green + .0722 * stroke.blue;
+    return luminance < .45 ? haloLight : haloDark;
+  }
+
   function outline(s, item, positions) {
     if (item.groundLine) { fills.remove(item.groundLine); item.groundLine = undefined; }
     const stroke = color(s.c);
@@ -649,12 +658,18 @@ function overlayControl(C, scene, changed) {
     }
     // Never substitute an ellipsoid-height line for a terrain ring.
     if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
+    const halo = s.hl === true ? haloColor(stroke) : undefined;
     const material = s.gun
       ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
       : patterns[s.d]
-      ? C.Material.fromType("PolylineDash", {color: stroke, ...patterns[s.d]})
+      ? C.Material.fromType("PolylineDash", {color: stroke, ...patterns[s.d],
+          ...(halo && {gapColor: halo.withAlpha(halo.alpha * .6)})})
+      : halo
+      ? C.Material.fromType("PolylineOutline", {color: stroke, outlineColor: halo, outlineWidth: haloWidth})
       : C.Material.fromType("Color", {color: stroke});
-    const width = C.Math.clamp(Number(s.w) || 1, 1, 20);
+    // The outline is drawn inside the line width, so widen by the halo on both sides.
+    const core = C.Math.clamp(Number(s.w) || 1, 1, 20);
+    const width = halo ? core + 2 * haloWidth : core;
     if (draped(s) && C.GroundPolylinePrimitive.isSupported(scene)) {
       if (item.line) { lines.remove(item.line); item.line = undefined; }
       item.groundLine = fills.add(new C.GroundPolylinePrimitive({

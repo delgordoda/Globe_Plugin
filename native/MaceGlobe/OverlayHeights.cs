@@ -195,6 +195,10 @@ internal sealed class OverlayHeights(IMission mission)
         entityIds[entity] = id;
         platformIds.TryAdd(ownerKey, id);
         if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
+        // Documented API: IPhysicalEntity.Domain, IPhysicalEntity.Waypoints and IWaypoint.Position.
+        var space = false;
+        try { space = entity.Domain == BSI.SignalGenerator.DomainFlags.Space; }
+        catch { /* Treat an entity without a readable domain as not in space. */ }
         try
         {
             Node? previous = height.HasValue ? new Node(lat, lon, height.Value, null) : null;
@@ -217,6 +221,7 @@ internal sealed class OverlayHeights(IMission mission)
                     if (previous is Node start) legs.Add((start,next));
                     previous = next;
                     var key = MissionReader.Key(y, x);
+                    if (space) spaceWaypoints.Add(key);
                     if (waypoints.TryAdd(key, z))
                     {
                         planned.Add((y, x, msl));
@@ -268,6 +273,19 @@ internal sealed class OverlayHeights(IMission mission)
     }
 
     public bool IsWaypoint(double lat, double lon) => waypoints.ContainsKey(MissionReader.Key(lat, lon));
+
+    // Waypoints of space platforms, from the documented entity API, held for this read only.
+    private readonly HashSet<(long, long)> spaceWaypoints = new();
+
+    // A mirrored line passing through at least two space-platform waypoints is treated as a satellite orbit.
+    public bool IsSpacePath(BSI.SimulationLibrary.Formulas.Geographic[] points)
+    {
+        if (spaceWaypoints.Count == 0) return false;
+        var hits = 0;
+        foreach (var p in points)
+            if (spaceWaypoints.Contains(MissionReader.Key(p.Latitude, p.Longitude)) && ++hits >= 2) return true;
+        return false;
+    }
 
     public double? Match(double lat, double lon, bool route = false)
     {
