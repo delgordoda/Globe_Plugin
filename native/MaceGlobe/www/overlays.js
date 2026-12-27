@@ -649,6 +649,14 @@ function overlayControl(C, scene, changed) {
     return luminance < .45 ? haloLight : haloDark;
   }
 
+  // Lines that reach above 80 km are satellite orbits or links between space platforms.
+  // No aircraft route reaches that height, so the drawn geometry alone identifies them.
+  const spaceHeight = 80000;
+  function inSpace(s) {
+    if (s.t === "c") return Array.isArray(s.p) && s.p[2] > spaceHeight;
+    return Array.isArray(s.pts) && s.pts.some((v, i) => i % 3 === 2 && v > spaceHeight);
+  }
+
   function outline(s, item, positions) {
     if (item.groundLine) { fills.remove(item.groundLine); item.groundLine = undefined; }
     const stroke = color(s.c);
@@ -658,7 +666,7 @@ function overlayControl(C, scene, changed) {
     }
     // Never substitute an ellipsoid-height line for a terrain ring.
     if (s.rangeRing && !C.GroundPolylinePrimitive.isSupported(scene)) return false;
-    const halo = s.hl === true ? haloColor(stroke) : undefined;
+    const halo = s.hl === true || inSpace(s) ? haloColor(stroke) : undefined;
     const material = s.gun
       ? C.Material.fromType("PolylineDash", {color: stroke, dashLength: 12, dashPattern: 0x0f0f})
       : patterns[s.d]
