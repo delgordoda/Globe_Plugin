@@ -333,7 +333,7 @@ internal sealed class GlobeSurface : UserControl, IDisposable
                 core.PostWebMessageAsJson(available == null
                     ? "{\"imagery\":null}" : $"{{\"imagery\":\"{available}\",\"revision\":{version}}}");
             }
-            var frame = MissionReader.Read(host.Mission, ++sequence, options.Overlays && sequence % 2 == 0, menu != null);
+            var frame = MissionReader.Read(host.Mission, ++sequence, options.Overlays && sequence % 2 == 0, menu != null, options.Sky);
             core.PostWebMessageAsJson(frame.Json);
             sentAt = Environment.TickCount64;
             waiting = true;

@@ -32,15 +32,17 @@ internal static class MissionReader
     // Positions are matched to map symbols to the nearest millionth of a degree.
     public static (long, long) Key(double lat, double lon) => ((long)Math.Round(lat * 1e6), (long)Math.Round(lon * 1e6));
 
-    public static (string Json, OverlayHeights Heights) Read(IMission mission, int sequence, bool readOverlays, bool primary)
+    public static (string Json, OverlayHeights Heights) Read(IMission mission, int sequence, bool readOverlays, bool primary, bool readSky)
     {
         var heights = new OverlayHeights(mission);
         const int limit = 500;
         var markers = new List<Marker>();
         var selected = new List<string>();
+        object? sky = null;
         var reset = mission.State is IMission.StateEnum.Reset or IMission.StateEnum.Loading;
         if (!reset)
         {
+            if (readSky) sky = SkyReader.Read(mission);
             var selection = MapSelection.Current(mission);
             foreach (var pair in mission.PhysicalEntities)
             {
@@ -60,6 +62,6 @@ internal static class MissionReader
                 markers.Add(new(pair.Key.ToString(), name[..Math.Min(name.Length, 48)], lat, lon, msl, height, Symbol(entity)));
             }
         }
-        return (JsonSerializer.Serialize(new { sequence, markers, selected, reset, primary }), heights);
+        return (JsonSerializer.Serialize(new { sequence, markers, selected, reset, primary, sky }), heights);
     }
 }

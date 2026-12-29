@@ -13,6 +13,7 @@ function start(C) {
   });
   const widget = new C.CesiumWidget("map", {
     baseLayer: new C.ImageryLayer(imagery),
+    // The sky module adds stars, sun and moon once MACE sends a mission time.
     skyBox: false,
     targetFrameRate: 30,
     showRenderLoopErrors: false,
@@ -38,6 +39,7 @@ function start(C) {
   // The built-in symbols step aside while the MACE map's own overlays are shown.
   const overlays = overlayControl(C, scene, on => { points.show = labels.show = !on; });
   const beams = beamControl(C, scene);
+  const sky = skyControl(C, scene, widget.clock);
   const current = new Map();
   const navigation = navigationControl(C, scene, () => fit());
   const link = viewLink(C, widget, bridge);
@@ -75,6 +77,7 @@ function start(C) {
         maceMap.enable(Boolean(o.map));
         terrain.enable(Boolean(o.terrain));
         navigation.show(Boolean(o.pad));
+        sky.enable(Boolean(o.sky));
         return;
       }
       if (data.action === "focusSelection") { selection.focus(); return; }
@@ -82,12 +85,14 @@ function start(C) {
       if (data.action === "home") { scene.camera.flyHome(0.7); return; }
       if (!Number.isInteger(data.sequence) || !Array.isArray(data.markers) || data.markers.length > 500) return;
       beams.platforms(data.markers);
+      sky.receive(data.sky);
       if (data.reset) { terrain.reset(); beams.receive([]); }
       clearTimeout(expiry);
       expiry = setTimeout(() => {
         terrain.reset();
         beams.receive([]);
         beams.platforms([]);
+        sky.receive(null);
         overlays.receive({clear: true, s: []});
         bridge.postMessage("reloadOverlays");
         points.removeAll();

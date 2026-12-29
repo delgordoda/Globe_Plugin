@@ -19,6 +19,8 @@
     #pad svg { width:16px; height:16px; fill:none; stroke:#e8eef4; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
     #needle .north { fill:#e5484d; stroke:none }
     #needle .south { fill:#e8eef4; stroke:none }
+    #moon { position:absolute; right:10px; bottom:8px; pointer-events:none; font:400 12px Segoe UI,sans-serif; color:#e8eef4; background:#101820b0; padding:2px 6px; border-radius:2px }
+    #moon[hidden] { display:none }
   </style>
   <script defer src="cesium/Cesium.js"></script>
   <script defer src="milsymbol.js"></script>
@@ -29,6 +31,7 @@
   <script defer src="selection.js"></script>
   <script defer src="viewLink.js"></script>
   <script defer src="beams.js"></script>
+  <script defer src="sky.js"></script>
   <script defer src="globe.js"></script>
 </head>
 <body>
@@ -40,5 +43,6 @@
     <button data-move="north" data-orbit aria-label="Compass. Face north" title="Face north"><svg id="needle" viewBox="0 0 16 16"><path class="north" d="M8 1.5 10.6 8H5.4z"/><path class="south" d="M8 14.5 10.6 8H5.4z"/></svg></button>
     <button data-move="fit" aria-label="Fit mission" title="Fit mission"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
   </div>
+  <div id="moon" hidden></div>
 </body>
 </html>
