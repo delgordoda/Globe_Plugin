@@ -8,6 +8,7 @@ The original MACE Globe source code, documentation text and ribbon icon are lice
 | --- | --- | --- | --- |
 | [CesiumJS](https://github.com/CesiumGS/cesium) | 1.148.1 | [Apache 2.0](LICENSE-CesiumJS.md) | `compiled/MaceGlobe/www/cesium` |
 | [milsymbol](https://github.com/spatialillusions/milsymbol) | 3.0.6 | [MIT](LICENSE-milsymbol.txt) | `compiled/MaceGlobe/www/milsymbol.js` |
+| [satellite.js](https://github.com/shashwatak/satellite-js) | 7.2.0 | [MIT](LICENSE-satellite.js.md) | `compiled/MaceGlobe/www/satellite` (SGP4 modules only) |
 | [Microsoft Edge WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50) | 1.0.3537.50 | [BSD-style](LICENSE-WebView2.txt) | `compiled/MaceGlobe/Microsoft.Web.WebView2.Core.dll` |
 
 CesiumJS bundles other libraries, images and data under their own licenses. [LICENSE-CesiumJS.md](LICENSE-CesiumJS.md) and [ThirdParty.json](compiled/MaceGlobe/notices/ThirdParty.json) list them. The bundled Natural Earth II base map is public domain data from [Natural Earth](https://www.naturalearthdata.com/).

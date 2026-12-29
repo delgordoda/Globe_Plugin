@@ -197,7 +197,7 @@ internal sealed class OverlayHeights(IMission mission)
         if (height.HasValue) platforms[MissionReader.Key(lat, lon)] = height.Value;
         // Documented API: IPhysicalEntity.Domain, IPhysicalEntity.Waypoints and IWaypoint.Position.
         var space = false;
-        try { space = entity.Domain == BSI.SignalGenerator.DomainFlags.Space; }
+        try { space = (entity.Domain & BSI.SignalGenerator.DomainFlags.Space) != 0; }
         catch { /* Treat an entity without a readable domain as not in space. */ }
         try
         {

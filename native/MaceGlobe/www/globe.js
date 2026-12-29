@@ -40,6 +40,8 @@ function start(C) {
   const overlays = overlayControl(C, scene, on => { points.show = labels.show = !on; });
   const beams = beamControl(C, scene);
   const sky = skyControl(C, scene, widget.clock);
+  const tools = toolboxControl(bridge);
+  const orbits = orbitControl(C, scene);
   const current = new Map();
   const navigation = navigationControl(C, scene, () => fit());
   const link = viewLink(C, widget, bridge);
@@ -77,7 +79,9 @@ function start(C) {
         maceMap.enable(Boolean(o.map));
         terrain.enable(Boolean(o.terrain));
         navigation.show(Boolean(o.pad));
-        sky.enable(Boolean(o.sky));
+        tools.setOptions(o);
+        sky.enable(Boolean(o.toolbox && o.sky));
+        orbits.enable(Boolean(o.toolbox && o.orbits));
         return;
       }
       if (data.action === "focusSelection") { selection.focus(); return; }
@@ -93,6 +97,7 @@ function start(C) {
         beams.receive([]);
         beams.platforms([]);
         sky.receive(null);
+        orbits.clear();
         overlays.receive({clear: true, s: []});
         bridge.postMessage("reloadOverlays");
         points.removeAll();
@@ -136,6 +141,7 @@ function start(C) {
         current.delete(id);
       }
       if (data.reset) selection.reset();
+      orbits.update(data.markers.filter(m => seen.has(m.id)), data.selected, data.t);
       selection.sync(data.selected, data.primary);
       if (first && current.size && !link.active()) fit();
       first = !current.size;

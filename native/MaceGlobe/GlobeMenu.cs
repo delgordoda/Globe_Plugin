@@ -43,11 +43,12 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
                         ] },
                         new MapMenuItem { Id = "layers", Label = "Map layers", Children = [
                             Leaf("map", "MACE map", options.Map), Leaf("terrain", "MACE terrain", options.Terrain),
-                            Leaf("overlays", "MACE overlays", options.Overlays), Leaf("sky", "Sky and sunlight", options.Sky)
+                            Leaf("overlays", "MACE overlays", options.Overlays)
                         ] },
                         Leaf("split", "Side by side", split()),
                         Leaf("link", "Link views", options.Linked),
                         Leaf("controls", "Camera controls", options.Pad),
+                        Leaf("toolbox", "Toolbox", options.Toolbox),
                         Leaf("original", "Return to MACE map")
                     ] }
                 ]
@@ -89,7 +90,7 @@ internal sealed class GlobeMenu(IMACEPlugInHost host, GlobeOptions options, Acti
             case "map": options.ToggleMap(); break;
             case "terrain": options.ToggleTerrain(); break;
             case "overlays": options.ToggleOverlays(); break;
-            case "sky": options.ToggleSky(); break;
+            case "toolbox": options.ToggleToolbox(); break;
             case "split": toggleSplit(); break;
             case "link": options.ToggleLink(); break;
             case "controls": options.TogglePad(); break;

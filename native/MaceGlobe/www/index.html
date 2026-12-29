@@ -21,6 +21,34 @@
     #needle .south { fill:#e8eef4; stroke:none }
     #moon { position:absolute; right:10px; bottom:8px; pointer-events:none; font:400 12px Segoe UI,sans-serif; color:#e8eef4; background:#101820b0; padding:2px 6px; border-radius:2px }
     #moon[hidden] { display:none }
+    #toolbox { position:absolute; right:12px; top:12px; width:32px; height:32px; padding:0; border:0; border-radius:3px; display:grid; place-items:center; background:#1b2733f2; box-shadow:0 1px 3px #0009 }
+    #toolbox:hover { background:#2b3b4b }
+    #toolbox[aria-expanded=true] { background:#146575 }
+    #toolbox svg { width:16px; height:16px; fill:none; stroke:#e8eef4; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
+    #tools { position:absolute; right:12px; top:48px; width:300px; max-width:calc(100% - 24px); max-height:calc(100% - 60px); display:flex; flex-direction:column; box-sizing:border-box; font:400 12px Segoe UI,sans-serif; color:#e8eef4; background:#1b2733f2; border-radius:3px; box-shadow:0 1px 3px #0009 }
+    #tools[hidden] { display:none }
+    #tools header { display:flex; align-items:center; gap:6px; padding:4px 4px 4px 10px; background:#23384b; border-radius:3px 3px 0 0; cursor:move; touch-action:none; user-select:none }
+    #tools header h2 { flex:1; margin:0; font-size:12px; font-weight:600 }
+    #tools header button { width:24px; height:24px; padding:0; border:0; border-radius:2px; display:grid; place-items:center; background:transparent; cursor:pointer }
+    #tools header button:hover { background:#2b3b4b }
+    #tools header svg { width:14px; height:14px; fill:none; stroke:#e8eef4; stroke-width:1.6; stroke-linecap:round; pointer-events:none }
+    #tools .body { overflow:auto; padding:8px 12px 10px }
+    #tools h3 { margin:0 0 6px; font-size:12px; font-weight:600 }
+    #tools dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0 0 8px }
+    #tools dt { color:#a9b8c6 }
+    #tools dd { margin:0 }
+    #tools .source { color:#a9b8c6; font-size:11px }
+    #tools label { display:block; margin-bottom:2px }
+    #tools input { width:100%; margin:0 }
+    #tools input:focus-visible, #tools header button:focus-visible { outline:2px solid #ffda80; outline-offset:1px }
+    #tools output { display:block; margin:2px 0 8px }
+    #tools p { margin:0; color:#a9b8c6; font-size:11px }
+    #orbit[hidden], #toolsEmpty[hidden], #toolbox[hidden] { display:none }
+    #toolList { margin:0 0 10px; padding:0 0 8px; border:0; border-bottom:1px solid #47617a }
+    #toolList legend { padding:0; margin-bottom:4px; font-weight:600 }
+    #toolList label { display:flex; align-items:center; gap:6px; margin:2px 0; cursor:pointer }
+    #toolList input { width:auto }
+    #toolList input:focus-visible { outline:2px solid #ffda80; outline-offset:1px }
   </style>
   <script defer src="cesium/Cesium.js"></script>
   <script defer src="milsymbol.js"></script>
@@ -32,6 +60,9 @@
   <script defer src="viewLink.js"></script>
   <script defer src="beams.js"></script>
   <script defer src="sky.js"></script>
+  <script type="module" src="sgp4.js"></script>
+  <script defer src="tools.js"></script>
+  <script defer src="orbit.js"></script>
   <script defer src="globe.js"></script>
 </head>
 <body>
@@ -44,5 +75,27 @@
     <button data-move="fit" aria-label="Fit mission" title="Fit mission"><svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
   </div>
   <div id="moon" hidden></div>
+  <button id="toolbox" aria-label="Tools" title="Tools" aria-expanded="false" aria-controls="tools"><svg viewBox="0 0 16 16"><path d="M1.5 6.5h13v7h-13zM5.5 6.5V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M1.5 9.5h13M7 8.5v2h2v-2"/></svg></button>
+  <section id="tools" aria-labelledby="toolsTitle" hidden>
+    <header><h2 id="toolsTitle">Tools</h2><button id="toolsCollapse" aria-label="Collapse to toolbox" title="Collapse to toolbox"><svg viewBox="0 0 16 16"><path d="M3.5 8h9"/></svg></button></header>
+    <div class="body">
+      <fieldset id="toolList">
+        <legend>Show tools</legend>
+        <label><input type="checkbox" id="toolSky" checked> Sky and sunlight</label>
+        <label><input type="checkbox" id="toolOrbits" checked> Orbit look-ahead</label>
+      </fieldset>
+      <p id="toolsEmpty">Select a space platform in MACE to see its orbit look-ahead.</p>
+      <div id="orbit" hidden>
+        <h3 id="orbitTitle">Orbit</h3>
+        <label for="lookAhead">Look ahead (minutes)</label>
+        <input id="lookAhead" type="range" min="0" max="90" step="1" value="0" aria-describedby="lookAheadValue">
+        <output id="lookAheadValue" for="lookAhead"></output>
+        <dl id="orbitValues"></dl>
+        <h3 id="orbitShapeTitle">Orbit shape</h3>
+        <dl id="orbitShape"></dl>
+        <p id="orbitNote"></p>
+      </div>
+    </div>
+  </section>
 </body>
 </html>

@@ -243,6 +243,14 @@ internal sealed class GlobeSurface : UserControl, IDisposable
             if (timer.IsEnabled && placement?.CancelPlacement() != true) menu?.Open(message);
             return;
         }
+        // Tool switches from the toolbox are matched exactly; nothing else in a tool message is accepted.
+        switch (message)
+        {
+            case """{"tool":"sky","on":true}""": options.SetSky(true); return;
+            case """{"tool":"sky","on":false}""": options.SetSky(false); return;
+            case """{"tool":"orbits","on":true}""": options.SetOrbits(true); return;
+            case """{"tool":"orbits","on":false}""": options.SetOrbits(false); return;
+        }
         if (message == "\"contextMenu\"")
         {
             if (timer.IsEnabled && placement?.CancelPlacement() != true) menu?.Open();
@@ -333,7 +341,7 @@ internal sealed class GlobeSurface : UserControl, IDisposable
                 core.PostWebMessageAsJson(available == null
                     ? "{\"imagery\":null}" : $"{{\"imagery\":\"{available}\",\"revision\":{version}}}");
             }
-            var frame = MissionReader.Read(host.Mission, ++sequence, options.Overlays && sequence % 2 == 0, menu != null, options.Sky);
+            var frame = MissionReader.Read(host.Mission, ++sequence, options.Overlays && sequence % 2 == 0, menu != null, options.SkyActive, options.OrbitsActive);
             core.PostWebMessageAsJson(frame.Json);
             sentAt = Environment.TickCount64;
             waiting = true;

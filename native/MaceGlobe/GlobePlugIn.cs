@@ -73,8 +73,8 @@ public sealed class MaceGlobePlugIn : IMACEPlugIn
             Item("Overlays", "MACE overlays", "Show the icons, labels and graphics from the MACE map, following the MACE layer manager",
                 o.ToggleOverlays, o.Overlays),
             Item("Terrain", "MACE terrain", "Shape the globe with MACE elevation data", o.ToggleTerrain, o.Terrain),
-            Item("Sky", "Sky and sunlight", "Show stars, the sun and moon, and light the globe for the MACE mission time", o.ToggleSky, o.Sky),
             Item("Pad", "Camera controls", "Show on-screen pan, zoom, turn and tilt buttons", o.TogglePad, o.Pad),
+            Item("Toolbox", "Toolbox", "Show the globe toolbox, which holds the sky and orbit tools", o.ToggleToolbox, o.Toolbox),
             Item("Fit", "Fit mission", "Move the camera to show every platform", () => globe.Act("fit"), enabled: globe.IsOpen),
             Item("World", "World view", "Move the camera back to the whole globe", () => globe.Act("home"), enabled: globe.IsOpen));
     }

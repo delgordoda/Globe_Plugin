@@ -1,1 +1,1 @@
-{"name":"mace-globe-assets","private":true,"dependencies":{"cesium":"1.148.1","milsymbol":"3.0.6"}}
+{"name":"mace-globe-assets","private":true,"dependencies":{"cesium":"1.148.1","milsymbol":"3.0.6","satellite.js":"7.2.0"}}
